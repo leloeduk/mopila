@@ -1,0 +1,7 @@
+assets/lelo.glb
+
+Man Base Mesh, rigged version with walk and run animations.
+Source: https://grab3d.com/models/characters/man-base-character/
+License: CC0 1.0 Universal (public domain dedication).
+
+The model is imported and preprocessed by flutter_scene's build hook.

@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "312815776094",
+    "project_id": "mopila-fd7a6",
+    "storage_bucket": "mopila-fd7a6.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:312815776094:android:7275cbd1d7b61c42401fcf",
+        "android_client_info": {
+          "package_name": "com.mopila.mopila"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyA9y1-SLHhdVOdzY8UY7gP7Kju3HZWy0sA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

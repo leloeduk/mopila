@@ -1,0 +1,601 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'world/regions.dart';
+
+enum Lang { fr, en }
+
+/// A bilingual string. `t(lang)` picks the right one.
+class L {
+  const L(this.fr, this.en);
+  final String fr, en;
+  String t(Lang lang) => lang == Lang.fr ? fr : en;
+}
+
+/// The three steps of the licence, in order.
+enum Stage { code, plateau, city }
+
+// ------------------------------------------------------------ gamification
+
+/// Something worth celebrating on screen.
+class Reward {
+  Reward(this.icon, this.title, {this.subtitle, this.xp = 0, this.big = false});
+  final String icon;
+  final L title;
+  final L? subtitle;
+  final int xp;
+  final bool big;
+}
+
+class Achievement {
+  const Achievement(this.id, this.icon, this.title, this.desc, this.earned);
+  final String id, icon;
+  final L title, desc;
+  final bool Function(Profile p) earned;
+}
+
+final achievements = <Achievement>[
+  Achievement('first', '🚦', const L('Premiers pas', 'First steps'), const L('Répondre à une première question', 'Answer a first question'),
+      (p) => p.stat('code_answered') >= 1),
+  Achievement('code_ok', '📘', const L('Code en poche', 'Code passed'), const L('Réussir l\'examen du code', 'Pass the code exam'),
+      (p) => p.passed[Stage.code]!),
+  Achievement('code_40', '🧠', const L('Sans faute', 'Flawless'), const L('Obtenir 40/40 au code', 'Score 40/40 on the code'),
+      (p) => p.stat('code_perfect') >= 1),
+  Achievement('scholar', '🎓', const L('Studieux', 'Scholar'), const L('200 bonnes réponses au code', '200 correct code answers'),
+      (p) => p.stat('code_correct') >= 200),
+  Achievement('clean', '🟠', const L('Pas un plot', 'Not a cone'),
+      const L('Réussir un exercice du plateau sans toucher de plot', 'Pass a yard exercise without touching a cone'),
+      (p) => p.stat('clean_exercise') >= 1),
+  Achievement('creneau', '🅿️', const L('Roi du créneau', 'Parking king'), const L('Réussir un créneau', 'Pass a parallel park'),
+      (p) => p.stat('parallel_ok') >= 1),
+  Achievement('yard_ok', '🏁', const L('Plateau validé', 'Yard passed'), const L('Réussir l\'épreuve du plateau', 'Pass the yard test'),
+      (p) => p.passed[Stage.plateau]!),
+  Achievement('stop20', '🛑', const L('Pro du STOP', 'STOP pro'), const L('20 arrêts parfaits au STOP', '20 perfect stops at STOP signs'),
+      (p) => p.stat('stop_ok') >= 20),
+  Achievement('blink50', '↪️', const L('Clignotant d\'or', 'Golden indicator'), const L('Signaler 50 changements de direction', 'Indicate 50 turns'),
+      (p) => p.stat('indicator_ok') >= 50),
+  Achievement('km10', '🛣️', const L('Explorateur', 'Explorer'), const L('Rouler 10 km en ville', 'Drive 10 km in town'),
+      (p) => p.stat('meters') >= 10000),
+  Achievement('night', '🌙', const L('Oiseau de nuit', 'Night owl'), const L('Conduire 500 m de nuit', 'Drive 500 m at night'),
+      (p) => p.stat('night_drive') >= 1),
+  Achievement('perfect_city', '💎', const L('Conduite parfaite', 'Perfect drive'),
+      const L('Réussir l\'examen en ville sans aucune faute', 'Pass the city test with no fault'),
+      (p) => p.stat('city_perfect') >= 1),
+  Achievement('licence', '🪪', const L('Permis obtenu', 'Licensed'), const L('Valider les trois étapes', 'Pass all three steps'),
+      (p) => Stage.values.every((s) => p.passed[s]!)),
+  Achievement('traveller', '🧭', const L('Grand voyageur', 'Traveller'), const L('Terminer une étape de route nationale', 'Finish a national road leg'),
+      (p) => p.stat('trip_legs') >= 1),
+  Achievement('rn1', '🛣️', const L('Pointe-Noire – Brazzaville', 'Pointe-Noire – Brazzaville'),
+      const L('Parcourir toute la RN1 du Congo', 'Drive the whole RN1 of Congo'), (p) => p.stat('trip_rn1_cg_all') >= 1),
+  Achievement('pro', '🚕', const L('Chauffeur pro', 'Pro driver'), const L('Réussir 5 missions professionnelles', 'Pass 5 professional missions'),
+      (p) => p.stat('pro_ok') >= 5),
+  Achievement('student', '📚', const L('Bon élève', 'Good student'), const L('Terminer 5 leçons du cours', 'Finish 5 course lessons'),
+      (p) => p.stat('lesson_done') >= 5),
+  Achievement('two_congos', '🤝', const L('Deux rives', 'Both banks'),
+      const L('Conduire à Brazzaville et à Kinshasa', 'Drive in Brazzaville and in Kinshasa'),
+      (p) => p.stat('city_brazzaville') >= 1 && p.stat('city_kinshasa') >= 1),
+  Achievement('streak7', '🔥', const L('Une semaine de feu', 'On fire'), const L('Série de 7 jours', '7-day streak'),
+      (p) => p.bestStreak >= 7),
+  Achievement('lvl5', '⭐', const L('Conducteur confirmé', 'Seasoned driver'), const L('Atteindre le niveau 5', 'Reach level 5'),
+      (p) => levelOf(p.xp) >= 5),
+];
+
+/// Cumulative XP needed to reach [level] (level 1 = 0 XP).
+int xpForLevel(int level) => 50 * (level - 1) * level;
+
+int levelOf(int xp) {
+  var l = 1;
+  while (xp >= xpForLevel(l + 1)) {
+    l++;
+  }
+  return l;
+}
+
+const _titles = [
+  L('Piéton', 'Pedestrian'),
+  L('Apprenti', 'Apprentice'),
+  L('Élève conducteur', 'Learner driver'),
+  L('Conducteur', 'Driver'),
+  L('Conducteur confirmé', 'Seasoned driver'),
+  L('Pilote urbain', 'City pilot'),
+  L('As du volant', 'Ace driver'),
+  L('Légende de la route', 'Road legend'),
+];
+
+L levelTitle(int level) => _titles[math.min(level, _titles.length) - 1];
+
+/// A daily challenge.
+class Challenge {
+  const Challenge(this.id, this.text, this.stat, this.target, {this.needs});
+  final String id;
+  final L text;
+  final String stat;
+  final int target;
+
+  /// Only offered once this stage is unlocked.
+  final Stage? needs;
+}
+
+const challengePool = <Challenge>[
+  Challenge('code10', L('Réponds juste à 10 questions du code', 'Answer 10 code questions correctly'), 'code_correct', 10),
+  Challenge('exam1', L('Passe un examen blanc du code', 'Take a mock code exam'), 'code_exam', 1),
+  Challenge('practice1', L('Termine une révision par thème', 'Finish a topic practice'), 'practice_done', 1),
+  Challenge('km2', L('Roule 2 km en ville', 'Drive 2 km in town'), 'meters', 2000),
+  Challenge('lesson1', L('Termine une leçon du cours', 'Finish a course lesson'), 'lesson_done', 1),
+  Challenge('pro1', L('Réussis une mission pro (taxi, livraison, bus)', 'Pass a pro mission (taxi, delivery, bus)'), 'pro_ok', 1),
+  Challenge('stops3', L('Marque 3 arrêts parfaits au STOP', 'Make 3 perfect stops at STOP signs'), 'stop_ok', 3),
+  Challenge('blink5', L('Mets le clignotant à 5 virages', 'Indicate at 5 turns'), 'indicator_ok', 5),
+  Challenge('yard1', L('Réussis un exercice du plateau', 'Pass a yard exercise'), 'exercise_ok', 1, needs: Stage.plateau),
+];
+
+String dayKey(DateTime d) =>
+    '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+/// Everything saved for one learner (guest or account).
+class Profile {
+  String name = '';
+  int xp = 0;
+  final Map<Stage, bool> passed = {for (final s in Stage.values) s: false};
+  final Map<Stage, int> best = {for (final s in Stage.values) s: 0};
+  int examAttempts = 0;
+  final Set<String> badges = {};
+  final Map<String, int> stats = {};
+  int streak = 0, bestStreak = 0;
+  String lastDay = '';
+  String day = '';
+  final Map<String, int> today = {};
+  final Set<String> todayDone = {};
+
+  int stat(String k) => stats[k] ?? 0;
+
+  bool get isEmpty => xp == 0 && stats.isEmpty && !passed.values.any((v) => v);
+
+  Map<String, dynamic> toJson() => {
+    'name': name,
+    'xp': xp,
+    'passed': {for (final s in Stage.values) s.name: passed[s]},
+    'best': {for (final s in Stage.values) s.name: best[s]},
+    'attempts': examAttempts,
+    'badges': badges.toList(),
+    'stats': stats,
+    'streak': streak,
+    'bestStreak': bestStreak,
+    'lastDay': lastDay,
+    'day': day,
+    'today': today,
+    'todayDone': todayDone.toList(),
+  };
+
+  static Profile fromJson(Map<String, dynamic> j) {
+    final p = Profile()
+      ..name = j['name'] as String? ?? ''
+      ..xp = (j['xp'] as num?)?.toInt() ?? 0
+      ..examAttempts = (j['attempts'] as num?)?.toInt() ?? 0
+      ..streak = (j['streak'] as num?)?.toInt() ?? 0
+      ..bestStreak = (j['bestStreak'] as num?)?.toInt() ?? 0
+      ..lastDay = j['lastDay'] as String? ?? ''
+      ..day = j['day'] as String? ?? '';
+    final passed = (j['passed'] as Map?) ?? const {};
+    final best = (j['best'] as Map?) ?? const {};
+    for (final s in Stage.values) {
+      p.passed[s] = passed[s.name] == true;
+      p.best[s] = (best[s.name] as num?)?.toInt() ?? 0;
+    }
+    p.badges.addAll(((j['badges'] as List?) ?? const []).cast<String>());
+    ((j['stats'] as Map?) ?? const {}).forEach((k, v) => p.stats[k as String] = (v as num).toInt());
+    ((j['today'] as Map?) ?? const {}).forEach((k, v) => p.today[k as String] = (v as num).toInt());
+    p.todayDone.addAll(((j['todayDone'] as List?) ?? const []).cast<String>());
+    return p;
+  }
+
+  /// Combines two copies of the same learner (device and cloud), keeping the
+  /// best of each.
+  static Profile merge(Profile a, Profile b) {
+    final p = Profile.fromJson(a.toJson());
+    if (p.name.isEmpty) p.name = b.name;
+    p.xp = math.max(a.xp, b.xp);
+    for (final s in Stage.values) {
+      p.passed[s] = a.passed[s]! || b.passed[s]!;
+      p.best[s] = math.max(a.best[s]!, b.best[s]!);
+    }
+    p.examAttempts = math.max(a.examAttempts, b.examAttempts);
+    p.badges.addAll(b.badges);
+    b.stats.forEach((k, v) => p.stats[k] = math.max(p.stat(k), v));
+    if (b.lastDay.compareTo(a.lastDay) > 0) {
+      p
+        ..lastDay = b.lastDay
+        ..streak = b.streak;
+    }
+    p.bestStreak = math.max(a.bestStreak, b.bestStreak);
+    if (b.day.compareTo(a.day) > 0) {
+      p
+        ..day = b.day
+        ..today.clear()
+        ..today.addAll(b.today)
+        ..todayDone.clear()
+        ..todayDone.addAll(b.todayDone);
+    }
+    return p;
+  }
+}
+
+/// Sound options chosen by the player.
+class SoundSettings {
+  /// Master switch.
+  bool on = true;
+  bool engine = true;
+
+  /// Road events: speeding, collisions, faults, indicators, horn, success.
+  bool effects = true;
+
+  /// Spoken alerts (faults, speeding, arrival).
+  bool voice = true;
+
+  /// Spoken GPS directions ("turn right in 50 m").
+  bool gps = true;
+  double volume = 0.8;
+}
+
+/// App-wide state: language, the current learner's progress and rewards.
+class AppState extends ChangeNotifier {
+  AppState._();
+  static final AppState instance = AppState._();
+
+  SharedPreferences? _prefs;
+  Lang lang = Lang.fr;
+  bool highQuality = true;
+
+  /// Sound options (engine, road events, voice), shared by every profile.
+  final SoundSettings sound = SoundSettings();
+
+  void setSound({bool? on, bool? engine, bool? effects, bool? voice, bool? gps, double? volume}) {
+    final s = sound;
+    if (on != null) s.on = on;
+    if (engine != null) s.engine = engine;
+    if (effects != null) s.effects = effects;
+    if (voice != null) s.voice = voice;
+    if (gps != null) s.gps = gps;
+    if (volume != null) s.volume = volume.clamp(0.0, 1.0);
+    final p = _prefs;
+    if (p != null) {
+      p.setBool('snd_on', s.on);
+      p.setBool('snd_engine', s.engine);
+      p.setBool('snd_fx', s.effects);
+      p.setBool('snd_voice', s.voice);
+      p.setBool('snd_gps', s.gps);
+      p.setDouble('snd_vol', s.volume);
+    }
+    notifyListeners();
+  }
+
+  /// City where the learner drives (see world/regions.dart).
+  String cityId = 'pointe_noire';
+  CityInfo get city => cityById(cityId);
+  Country get country => city.country;
+
+  void setCity(String id) {
+    cityId = id;
+    _prefs?.setString('city', id);
+    notifyListeners();
+  }
+
+  /// Company this account manages (its code), or null.
+  String? get companyOwned => _prefs?.getString('company_owned_$profileId');
+  void setCompanyOwned(String code) {
+    _prefs?.setString('company_owned_$profileId', code);
+    notifyListeners();
+  }
+
+  /// Company the driver belongs to (professional module), or null.
+  String? get companyCode => _prefs?.getString('company_$profileId');
+  void setCompany(String? code) {
+    if (code == null) {
+      _prefs?.remove('company_$profileId');
+    } else {
+      _prefs?.setString('company_$profileId', code);
+    }
+    notifyListeners();
+  }
+
+  /// Profile id: 'guest' or the account uid.
+  String profileId = 'guest';
+  Profile profile = Profile();
+
+  /// Rewards to show (XP, badges, level ups, challenges).
+  final rewards = StreamController<Reward>.broadcast();
+
+  /// Overridable "now", for tests.
+  DateTime Function() clock = DateTime.now;
+
+  // ---- Used across the app.
+  Map<Stage, bool> get passed => profile.passed;
+  Map<Stage, int> get best => profile.best;
+  int get examAttempts => profile.examAttempts;
+  int get xp => profile.xp;
+  int get level => levelOf(profile.xp);
+
+  /// Progress inside the current level, 0..1.
+  double get levelProgress {
+    final a = xpForLevel(level), b = xpForLevel(level + 1);
+    return (profile.xp - a) / (b - a);
+  }
+
+  String t(L s) => s.t(lang);
+  String tr(String fr, String en) => lang == Lang.fr ? fr : en;
+
+  bool get licensed => Stage.values.every((s) => passed[s]!);
+
+  /// A stage is open once every stage before it is passed.
+  bool unlocked(Stage s) => Stage.values.takeWhile((x) => x != s).every((x) => passed[x]!);
+
+  Future<void> load({String profile = 'guest'}) async {
+    try {
+      _prefs = await SharedPreferences.getInstance();
+      final p = _prefs!;
+      lang = p.getString('lang') == 'en' ? Lang.en : Lang.fr;
+      cityId = p.getString('city') ?? 'pointe_noire';
+      sound
+        ..on = p.getBool('snd_on') ?? true
+        ..engine = p.getBool('snd_engine') ?? true
+        ..effects = p.getBool('snd_fx') ?? true
+        ..voice = p.getBool('snd_voice') ?? true
+        ..gps = p.getBool('snd_gps') ?? true
+        ..volume = p.getDouble('snd_vol') ?? 0.8;
+      // Phones default to fast graphics (no shadows / ambient occlusion).
+      highQuality = p.getBool('hq') ??
+          (!kIsWeb && defaultTargetPlatform != TargetPlatform.android && defaultTargetPlatform != TargetPlatform.iOS);
+    } catch (_) {
+      // Storage unavailable (private window): progress lives in memory.
+    }
+    switchProfile(profile);
+  }
+
+  /// Small settings shared by every profile.
+  bool flag(String key) => _prefs?.getBool(key) ?? false;
+  void setFlag(String key, bool v) => _prefs?.setBool(key, v);
+
+  /// Loads the saved progress of [id] (creating it if new).
+  void switchProfile(String id, {String? name}) {
+    profileId = id;
+    profile = _read(id) ?? _legacy(id) ?? Profile();
+    if (name != null && name.isNotEmpty && profile.name.isEmpty) profile.name = name;
+    _rollDay();
+    notifyListeners();
+  }
+
+  Profile? _read(String id) {
+    final raw = _prefs?.getString('profile_$id');
+    if (raw == null) return null;
+    try {
+      return Profile.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Progress saved by versions before profiles existed.
+  Profile? _legacy(String id) {
+    final p = _prefs;
+    if (id != 'guest' || p == null || !p.containsKey('passed_code')) return null;
+    final pr = Profile();
+    for (final s in Stage.values) {
+      pr.passed[s] = p.getBool('passed_${s.name}') ?? false;
+      pr.best[s] = p.getInt('best_${s.name}') ?? 0;
+    }
+    pr.examAttempts = p.getInt('attempts') ?? 0;
+    return pr;
+  }
+
+  /// Progress of the guest profile on this device (carried to a new account).
+  Profile? get guestProfile => _read('guest') ?? _legacy('guest');
+
+  /// Replaces the current profile (after a cloud merge).
+  void adopt(Profile p) {
+    profile = p;
+    _rollDay();
+    _checkBadges(silent: true);
+    save();
+    notifyListeners();
+  }
+
+  void save() {
+    _prefs?.setString('profile_$profileId', jsonEncode(profile.toJson()));
+  }
+
+  void setName(String name) {
+    profile.name = name.trim();
+    save();
+    notifyListeners();
+  }
+
+  void setLang(Lang l) {
+    lang = l;
+    _prefs?.setString('lang', l.name);
+    notifyListeners();
+  }
+
+  void toggleQuality() {
+    highQuality = !highQuality;
+    _prefs?.setBool('hq', highQuality);
+    notifyListeners();
+  }
+
+  // ------------------------------------------------------------ progress
+
+  /// Records a result (score in 0..100 or questions right) for [s].
+  void record(Stage s, {required bool success, required int score, bool perfect = false}) {
+    _activity();
+    if (s == Stage.city) profile.examAttempts++;
+    if (score > best[s]!) best[s] = score;
+    final first = success && !passed[s]!;
+    if (success) {
+      passed[s] = true;
+      final xp = switch (s) { Stage.code => 100, Stage.plateau => 150, Stage.city => 300 };
+      final n = _stageName(s);
+      addXp(
+        first ? xp : xp ~/ 3,
+        first ? L('Étape réussie : ${n.fr}', 'Step passed: ${n.en}') : L('Encore réussi : ${n.fr}', 'Passed again: ${n.en}'),
+      );
+    }
+    if (perfect) event(s == Stage.code ? 'code_perfect' : 'city_perfect');
+    _checkBadges();
+    save();
+    notifyListeners();
+  }
+
+  /// A professional mission ended ([kind] = taxi, delivery, bus).
+  void recordPro(String kind, {required bool success, required int score, required int done}) {
+    profile.stats['pro_best_$kind'] = math.max(profile.stat('pro_best_$kind'), score);
+    if (success) {
+      addXp(60, L('Mission pro réussie', 'Pro mission passed'));
+      event('pro_ok');
+      event('pro_$kind');
+    } else {
+      event('pro_try');
+    }
+    lastPro = (kind: kind, success: success, score: score, done: done);
+    save();
+    notifyListeners();
+  }
+
+  /// Last professional result (reported to the company, if any).
+  ({String kind, bool success, int score, int done})? lastPro;
+
+  /// A national road leg was driven to the end.
+  void recordTrip(String corridor, int leg, double km) {
+    final key = 'trip_${corridor}_$leg';
+    final first = profile.stat(key) == 0;
+    event(key);
+    event('trip_legs');
+    event('trip_km', km.round());
+    addXp(first ? 80 : 20, L('Étape de voyage terminée', 'Road trip leg done'));
+    final c = corridors.firstWhere((c) => c.id == corridor);
+    if (List.generate(c.stops.length - 1, (i) => profile.stat('trip_${corridor}_$i') > 0).every((d) => d) &&
+        profile.stat('trip_${corridor}_all') == 0) {
+      event('trip_${corridor}_all');
+      rewards.add(Reward('🏁', L('Route terminée : ${c.name.fr}', 'Road completed: ${c.name.en}'), xp: 200, big: true));
+      addXp(200);
+    }
+  }
+
+  bool tripDone(String corridor, int leg) => profile.stat('trip_${corridor}_$leg') > 0;
+
+  /// Course lessons.
+  bool lessonDone(String id) => profile.stat('lesson_$id') > 0;
+  void completeLesson(String id) {
+    if (lessonDone(id)) return;
+    event('lesson_$id');
+    event('lesson_done');
+    addXp(25, const L('Leçon terminée', 'Lesson finished'));
+  }
+
+  static L _stageName(Stage s) => switch (s) {
+    Stage.code => const L('code de la route', 'highway code'),
+    Stage.plateau => const L('plateau', 'yard test'),
+    Stage.city => const L('conduite en ville', 'city driving'),
+  };
+
+  /// Adds XP, optionally announcing why, and announces level ups.
+  void addXp(int amount, [L? why]) {
+    if (amount <= 0) return;
+    final before = level;
+    profile.xp += amount;
+    if (why != null) rewards.add(Reward('✨', why, xp: amount));
+    if (level > before) {
+      rewards.add(Reward('🏆', L('Niveau $level !', 'Level $level!'), subtitle: levelTitle(level), big: true));
+    }
+    save();
+    notifyListeners();
+  }
+
+  /// Counts something the learner did ([n] times). Drives badges and the
+  /// daily challenges.
+  void event(String name, [int n = 1]) {
+    _activity();
+    profile.stats[name] = profile.stat(name) + n;
+    profile.today[name] = (profile.today[name] ?? 0) + n;
+    final daily = todayChallenges;
+    for (final c in daily) {
+      if (profile.todayDone.contains(c.id)) continue;
+      if ((profile.today[c.stat] ?? 0) >= c.target) {
+        profile.todayDone.add(c.id);
+        rewards.add(Reward('🎯', const L('Défi du jour réussi', 'Daily challenge done'), subtitle: c.text, xp: 50));
+        addXp(50);
+        if (daily.every((x) => profile.todayDone.contains(x.id))) {
+          rewards.add(Reward('🌟', const L('Tous les défis du jour !', 'All daily challenges!'), xp: 50, big: true));
+          addXp(50);
+        }
+      }
+    }
+    _checkBadges();
+    save();
+    notifyListeners();
+  }
+
+  void _checkBadges({bool silent = false}) {
+    for (final b in achievements) {
+      if (profile.badges.contains(b.id) || !b.earned(profile)) continue;
+      profile.badges.add(b.id);
+      if (!silent) {
+        rewards.add(Reward(b.icon, L('Badge : ${b.title.fr}', 'Badge: ${b.title.en}'), subtitle: b.desc, xp: 30, big: true));
+        addXp(30);
+      }
+    }
+  }
+
+  // ------------------------------------------------------------ days
+
+  String get _today => dayKey(clock());
+
+  void _rollDay() {
+    if (profile.day != _today) {
+      profile
+        ..day = _today
+        ..today.clear()
+        ..todayDone.clear();
+    }
+  }
+
+  /// The first action of a day keeps the streak alive.
+  void _activity() {
+    _rollDay();
+    final today = _today;
+    if (profile.lastDay == today) return;
+    final yesterday = dayKey(clock().subtract(const Duration(days: 1)));
+    profile.streak = profile.lastDay == yesterday ? profile.streak + 1 : 1;
+    profile.bestStreak = math.max(profile.bestStreak, profile.streak);
+    profile.lastDay = today;
+    final bonus = 10 * math.min<int>(profile.streak, 7);
+    rewards.add(Reward('🔥', L('Série : ${profile.streak} jour(s)', 'Streak: ${profile.streak} day(s)'), xp: bonus));
+    addXp(bonus);
+  }
+
+  /// Streak as shown: 0 once a day has been missed.
+  int get streak {
+    final y = dayKey(clock().subtract(const Duration(days: 1)));
+    return profile.lastDay == _today || profile.lastDay == y ? profile.streak : 0;
+  }
+
+  /// Today's three challenges, the same for everyone on a given day.
+  List<Challenge> get todayChallenges {
+    final pool = challengePool.where((c) => c.needs == null || unlocked(c.needs!)).toList();
+    final d = clock();
+    pool.shuffle(math.Random(d.year * 10000 + d.month * 100 + d.day));
+    return pool.take(3).toList();
+  }
+
+  int challengeProgress(Challenge c) => math.min(c.target, profile.today[c.stat] ?? 0);
+  bool challengeDone(Challenge c) => profile.todayDone.contains(c.id);
+
+  void resetProgress() {
+    final name = profile.name;
+    profile = Profile()..name = name;
+    _rollDay();
+    save();
+    notifyListeners();
+  }
+}

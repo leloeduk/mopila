@@ -1,0 +1,22 @@
+{
+    "id": "/",
+    "name": "Mopila — permis de conduire 3D",
+    "short_name": "Mopila",
+    "start_url": "./",
+    "scope": "./",
+    "display": "standalone",
+    "display_override": ["fullscreen", "standalone"],
+    "background_color": "#0B0F1A",
+    "theme_color": "#1155B5",
+    "description": "Apprendre à conduire en 3D : code de la route FR/EN, plateau et examen en ville dans les vraies rues de Pointe-Noire.",
+    "lang": "fr",
+    "orientation": "any",
+    "categories": ["education", "games"],
+    "prefer_related_applications": false,
+    "icons": [
+        { "src": "icons/Icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+        { "src": "icons/Icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+        { "src": "icons/Icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+        { "src": "icons/Icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    ]
+}

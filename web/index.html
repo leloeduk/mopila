@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <!-- Replaced by the `--base-href` argument of `flutter build`. -->
+  <base href="$FLUTTER_BASE_HREF">
+
+  <meta charset="UTF-8">
+  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta name="description" content="Mopila : apprendre à conduire en 3D, code de la route et examen dans les rues de Pointe-Noire.">
+  <meta name="theme-color" content="#1155B5">
+
+  <!-- The app covers the whole screen; Flutter's SafeArea keeps content clear of notches. -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+
+  <!-- iOS / Android home-screen app -->
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Mopila">
+  <link rel="apple-touch-icon" href="icons/Icon-192.png">
+  <link rel="apple-touch-icon" sizes="512x512" href="icons/Icon-512.png">
+
+  <link rel="icon" type="image/png" href="favicon.png"/>
+
+  <title>Mopila</title>
+  <link rel="manifest" href="manifest.json">
+
+  <script>
+    // Read by the Dart side (lib/services/web_env) to pick the sign-in flow.
+    (function () {
+      var ua = navigator.userAgent || '';
+      var ios = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      var standalone = navigator.standalone === true ||
+        (window.matchMedia && (matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches));
+      window.mopilaEnv = { ios: ios, standalone: !!standalone };
+    })();
+
+    // The 3D engine renders HDR into half-float (RGBA16F) targets. Desktop
+    // Chrome allows that with EXT_color_buffer_float, but many Android GPUs
+    // only expose EXT_color_buffer_half_float, which the engine never asks
+    // for: without it the HDR / reflection passes fail silently and lit
+    // surfaces (car paint, asphalt) turn black. Enable every float
+    // extension on each WebGL2 context as it is created.
+    (function () {
+      var EXT = ['EXT_color_buffer_float', 'EXT_color_buffer_half_float', 'OES_texture_float_linear',
+        'OES_texture_half_float_linear', 'EXT_float_blend'];
+      function patch(proto) {
+        if (!proto || !proto.getContext) return;
+        var orig = proto.getContext;
+        proto.getContext = function (type) {
+          var ctx = orig.apply(this, arguments);
+          if (ctx && type === 'webgl2' && !ctx.__mopilaExt) {
+            ctx.__mopilaExt = true;
+            EXT.forEach(function (e) { try { ctx.getExtension(e); } catch (_) {} });
+          }
+          return ctx;
+        };
+      }
+      if (window.OffscreenCanvas) patch(OffscreenCanvas.prototype);
+      if (window.HTMLCanvasElement) patch(HTMLCanvasElement.prototype);
+    })();
+  </script>
+
+  <style>
+    #install {
+      position: fixed; left: 50%; transform: translateX(-50%);
+      bottom: calc(16px + env(safe-area-inset-bottom));
+      width: min(440px, calc(100% - 32px)); box-sizing: border-box;
+      display: none; align-items: center; gap: 12px;
+      padding: 12px 12px 12px 14px; border-radius: 16px;
+      background: rgba(17, 24, 39, .96); color: #F3F4F6;
+      border: 1px solid rgba(255, 255, 255, .12);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, .45);
+      font: 14px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      z-index: 10;
+    }
+    #install.show { display: flex; animation: up .25s ease-out; }
+    @keyframes up { from { opacity: 0; transform: translate(-50%, 12px); } }
+    #install img { width: 44px; height: 44px; border-radius: 10px; flex: none; }
+    #install .txt { flex: 1; min-width: 0; }
+    #install b { display: block; font-size: 15px; }
+    #install button {
+      flex: none; min-height: 44px; border: 0; border-radius: 12px; cursor: pointer;
+      font: 600 14px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+    #install .go { padding: 0 16px; background: #1155B5; color: #fff; }
+    #install .x { width: 44px; background: transparent; color: #9CA3AF; font-size: 20px; }
+    #install svg { vertical-align: -3px; }
+  </style>
+</head>
+<body style="background:#0B0F1A">
+  <script src="flutter_bootstrap.js" async></script>
+
+  <div id="install" role="dialog" aria-label="Installer Mopila">
+    <img src="icons/Icon-192.png" alt="">
+    <div class="txt">
+      <b>Installer Mopila</b>
+      <span id="install-msg">Joue en plein écran, même hors connexion.</span>
+    </div>
+    <button class="go" id="install-go" type="button">Installer</button>
+    <button class="x" id="install-x" type="button" aria-label="Fermer">×</button>
+  </div>
+
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+    }
+
+    // Install banner: native prompt on Android / desktop Chrome & Edge,
+    // instructions on iOS Safari (which has no install prompt).
+    (function () {
+      var env = window.mopilaEnv, KEY = 'mopila-install-dismissed';
+      if (env.standalone) return;
+      function dismissed() {
+        try { return Date.now() - Number(localStorage.getItem(KEY) || 0) < 7 * 864e5; } catch (e) { return false; }
+      }
+      var box = document.getElementById('install');
+      var go = document.getElementById('install-go');
+      var deferred = null;
+      var shown = false;
+      function show() {
+        if (shown || dismissed() || /[?&](stage|autostart)=?/.test(location.search)) return;
+        shown = true;
+        box.classList.add('show');
+        setTimeout(hide, 15000); // never stay over the game
+      }
+      function hide() { box.classList.remove('show'); }
+      document.getElementById('install-x').onclick = function () {
+        hide();
+        try { localStorage.setItem(KEY, String(Date.now())); } catch (e) {}
+      };
+      window.addEventListener('beforeinstallprompt', function (e) {
+        e.preventDefault();
+        deferred = e;
+        setTimeout(show, 8000); // let the player see the app first
+      });
+      window.addEventListener('appinstalled', hide);
+      go.onclick = function () {
+        if (!deferred) return;
+        deferred.prompt();
+        deferred.userChoice.finally(function () { deferred = null; hide(); });
+      };
+      if (env.ios) {
+        var share = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12M7 8l5-5 5 5M5 12v8h14v-8"/></svg>';
+        document.getElementById('install-msg').innerHTML =
+          'Touche ' + share + ' <b style="display:inline">Partager</b> puis « Sur l’écran d’accueil ».';
+        go.style.display = 'none';
+        setTimeout(show, 8000);
+      }
+    })();
+  </script>
+</body>
+</html>
