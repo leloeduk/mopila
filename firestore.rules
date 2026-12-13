@@ -1,6 +1,10 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    function isAdmin() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
     // Full progress: only its owner reads and writes it.
     match /users/{uid} {
       allow read, write: if request.auth != null && request.auth.uid == uid;
@@ -31,6 +35,34 @@ service cloud.firestore {
         && request.resource.data.points is int
         && request.resource.data.points >= resource.data.points
         && request.resource.data.points <= resource.data.points + 120;
+    }
+    // Moderators, added by hand in the Firebase console (admins/{uid}).
+    match /admins/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+    }
+    // Player ads on the city billboards. Anyone may read the approved ones;
+    // a new ad is "pending" and only its author and the moderators see it.
+    // Only a moderator changes the status; the author may delete their ad.
+    match /ads/{id} {
+      allow read: if resource.data.status == 'approved'
+        || (request.auth != null && (resource.data.uid == request.auth.uid || isAdmin()));
+      allow create: if request.auth != null
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.title is string
+        && request.resource.data.title.size() > 0
+        && request.resource.data.title.size() <= 28
+        && request.resource.data.line is string
+        && request.resource.data.line.size() <= 60
+        && request.resource.data.contact is string
+        && request.resource.data.contact.size() >= 3
+        && request.resource.data.contact.size() <= 40
+        && (!('image' in request.resource.data)
+          || (request.resource.data.image is string && request.resource.data.image.size() <= 300000));
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reviewedAt'])
+        && request.resource.data.status in ['approved', 'rejected', 'pending'];
+      allow delete: if request.auth != null && (resource.data.uid == request.auth.uid || isAdmin());
     }
     // Professional module: a company (code = document id) and its drivers.
     // Anyone signed in may look a code up (to join); only the owner edits

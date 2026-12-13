@@ -3,3 +3,6 @@ bool get isStandalonePwa => false;
 
 /// True on iPhone / iPad (any browser engine there is WebKit).
 bool get isIosWeb => false;
+
+/// Saves [bytes] as a download named [name]. False where unsupported.
+Future<bool> downloadFile(List<int> bytes, String name, String mime) async => false;

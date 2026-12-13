@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:flutter_scene/scene.dart' hide Material;
 import 'package:material_ui/material_ui.dart';
@@ -8,7 +10,10 @@ import 'package:vector_math/vector_math.dart' as vm;
 
 import '../drive/city_exam.dart';
 import '../drive/drive_game.dart';
+import '../game/builders.dart' show GameAssets;
 import 'common.dart';
+import 'licence_page.dart';
+import 'drive_map_page.dart';
 import 'competition_page.dart';
 import 'music_page.dart';
 import 'sound_settings.dart';
@@ -29,6 +34,10 @@ class _DrivePageState extends State<DrivePage> {
   late final DriveGame _game;
   final _focus = FocusNode();
   Object? _error;
+
+  /// On-screen pedals and steering: phones and tablets, or as soon as a
+  /// finger touches the screen. A computer drives with the keyboard.
+  bool _touch = GameAssets.mobile;
 
   @override
   void initState() {
@@ -134,7 +143,10 @@ class _DrivePageState extends State<DrivePage> {
       backgroundColor: Colors.black,
       body: Listener(
         // Browsers unlock audio on the first touch.
-        onPointerDown: (_) => Sound.instance.unlock(),
+        onPointerDown: (e) {
+          Sound.instance.unlock();
+          if (e.kind == PointerDeviceKind.touch && !_touch) setState(() => _touch = true);
+        },
         child: Focus(
           focusNode: _focus,
           autofocus: true,
@@ -194,6 +206,9 @@ class _DrivePageState extends State<DrivePage> {
             const _KeysHelp(),
             const SizedBox(height: 12),
             WideButton(app.tr('Reprendre', 'Resume'), Icons.play_arrow, g.togglePause),
+            if (c is CityCourse)
+              WideButton(app.tr('Carte et itinéraire', 'Map and route'), Icons.map_outlined, () => openDriveMap(context, g, c), tonal: true),
+            WideButton(app.tr('Musique', 'Music'), Icons.music_note, () => showMusicSheet(context), tonal: true),
             WideButton(app.tr('Sons', 'Sound'), Icons.volume_up, () => showSoundSettings(context), tonal: true),
             if (!widget.practice) WideButton(app.tr('Abandonner l\'examen', 'Give up the test'), Icons.flag, g.finish, tonal: true),
             WideButton(app.tr('Quitter', 'Quit'), Icons.home, () => Navigator.of(context).pop(), tonal: true),
@@ -206,7 +221,7 @@ class _DrivePageState extends State<DrivePage> {
           fit: StackFit.expand,
           children: [
             _Hud(game: g, course: c),
-            _TouchControls(game: g),
+            if (_touch || kIsWeb) Opacity(opacity: _touch ? 1 : 0.55, child: _TouchControls(game: g)),
             if (g.toast != null)
               Align(
                 alignment: const Alignment(0, -0.35),
@@ -267,6 +282,16 @@ class _DrivePageState extends State<DrivePage> {
         if (g.competitionPoints != null) ...[
           const SizedBox(height: 10),
           _CompetitionChip(points: g.competitionPoints!),
+        ],
+        if (app.justLicensed && g.passed) ...[
+          const SizedBox(height: 14),
+          Text(app.tr('🎉 Code, plateau et examen validés : ton permis B est délivré !', '🎉 Theory, yard and road test passed: your licence B is issued!'),
+              textAlign: TextAlign.center, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: Colors.greenAccent)),
+          const SizedBox(height: 8),
+          WideButton(app.tr('Recevoir mon permis', 'Get my licence'), Icons.badge, () {
+            app.justLicensed = false;
+            Navigator.of(context).pushReplacement(MaterialPageRoute<void>(builder: (_) => const LicencePage()));
+          }),
         ],
         const SizedBox(height: 12),
         WideButton(app.tr('Recommencer', 'Try again'), Icons.refresh, () {
@@ -332,33 +357,43 @@ class _Hud extends StatelessWidget {
     final guide = course.guidance;
     final limit = course.speedLimit;
     final blink = (g.time * 2.8).floor().isEven;
-    final wide = MediaQuery.sizeOf(context).width > 700;
+    final size = MediaQuery.sizeOf(context);
+    // Phones (portrait or landscape): everything smaller, fewer buttons.
+    final compact = size.shortestSide < 520;
+    final city = course is CityCourse ? course as CityCourse : null;
+    final mapSize = compact ? math.min(92.0, size.height * 0.24) : math.min(170.0, size.height * 0.26);
+    final btn = compact ? 38.0 : 44.0;
+    final street = city?.track?.edge.name;
     return SafeArea(
       child: Padding(
-        padding: const EdgeInsets.all(10),
+        padding: EdgeInsets.all(compact ? 6 : 10),
         child: Stack(
           children: [
-            // Guidance banner.
+            // Top left: guidance banner, then the street and the clock.
+            Align(
+              alignment: Alignment.topLeft,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
             if (guide != null)
-              Align(
-                alignment: Alignment.topLeft,
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: wide ? 420 : MediaQuery.sizeOf(context).width - 140),
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: compact ? size.width - mapSize - 32 : 400),
                   child: Container(
-                    padding: const EdgeInsets.all(10),
+                    padding: EdgeInsets.all(compact ? 6 : 10),
                     decoration: BoxDecoration(
-                      gradient: const LinearGradient(colors: [Color(0xF0175BB0), Color(0xF00B2E5C)]),
-                      borderRadius: BorderRadius.circular(16),
+                      gradient: const LinearGradient(colors: [Color(0xE6175BB0), Color(0xE60B2E5C)]),
+                      borderRadius: BorderRadius.circular(compact ? 12 : 16),
                       border: Border.all(color: Colors.white24),
-                      boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 12, offset: Offset(0, 4))],
+                      boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 10, offset: Offset(0, 3))],
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Container(
-                          width: 54,
-                          height: 54,
-                          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
+                          width: compact ? 36 : 50,
+                          height: compact ? 36 : 50,
+                          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10)),
                           child: Icon(
                             switch (guide.turn) {
                               1 => Icons.turn_right,
@@ -368,11 +403,11 @@ class _Hud extends StatelessWidget {
                               4 => Icons.u_turn_left,
                               _ => Icons.straight,
                             },
-                            size: 40,
+                            size: compact ? 26 : 38,
                             color: const Color(0xFF0B2E5C),
                           ),
                         ),
-                        const SizedBox(width: 10),
+                        SizedBox(width: compact ? 7 : 10),
                         Flexible(
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
@@ -383,10 +418,21 @@ class _Hud extends StatelessWidget {
                                   guide.distance! > 1000
                                       ? '${(guide.distance! / 1000).toStringAsFixed(1)} km'
                                       : '${(guide.distance! / 10).round() * 10} m',
-                                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900),
+                                  style: TextStyle(fontSize: compact ? 15 : 19, fontWeight: FontWeight.w900, height: 1.1),
                                 ),
-                              Text(guide.text, style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600)),
-                              if (guide.street != null) Text(guide.street!, style: const TextStyle(fontSize: 12.5, color: Colors.white70)),
+                              Text(
+                                guide.text,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: compact ? 12 : 14, fontWeight: FontWeight.w600, height: 1.15),
+                              ),
+                              if (guide.street != null)
+                                Text(
+                                  guide.street!,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: compact ? 11 : 12.5, color: Colors.white70),
+                                ),
                             ],
                           ),
                         ),
@@ -394,8 +440,42 @@ class _Hud extends StatelessWidget {
                     ),
                   ),
                 ),
+                  const SizedBox(height: 4),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(color: const Color(0x99000000), borderRadius: BorderRadius.circular(6), border: Border.all(color: Colors.white24)),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(g.isNight ? Icons.nightlight_round : Icons.wb_sunny_rounded, size: compact ? 12 : 14, color: g.isNight ? Colors.lightBlueAccent : Colors.amber),
+                            const SizedBox(width: 4),
+                            Text(g.clockText, style: TextStyle(fontSize: compact ? 11 : 13, fontWeight: FontWeight.w800, fontFeatures: const [FontFeature.tabularFigures()])),
+                          ],
+                        ),
+                      ),
+                      if (street != null) ...[
+                        const SizedBox(width: 4),
+                        Container(
+                          constraints: BoxConstraints(maxWidth: compact ? size.width - mapSize - 100 : 320),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                          decoration: BoxDecoration(color: const Color(0xFF0D3F8F), borderRadius: BorderRadius.circular(6), border: Border.all(color: Colors.white70)),
+                          child: Text(
+                            street,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: compact ? 11 : 13, fontWeight: FontWeight.w800, letterSpacing: 0.3),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
               ),
-            // Top-right: mini-map and buttons.
+            ),
+            // Top-right: buttons, then the mini-map (tap it for the big map).
             Align(
               alignment: Alignment.topRight,
               child: Column(
@@ -405,26 +485,31 @@ class _Hud extends StatelessWidget {
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      ListenableBuilder(
-                        listenable: MusicPlayer.instance,
-                        builder: (context, _) => _RoundButton(
-                          MusicPlayer.instance.playing ? Icons.music_note : Icons.music_off_outlined,
-                          app.tr('Musique (M)', 'Music (M)'),
-                          () => showMusicSheet(context),
+                      if (!compact) ...[
+                        ListenableBuilder(
+                          listenable: MusicPlayer.instance,
+                          builder: (context, _) => _RoundButton(
+                            MusicPlayer.instance.playing ? Icons.music_note : Icons.music_off_outlined,
+                            app.tr('Musique (M)', 'Music (M)'),
+                            () => showMusicSheet(context),
+                            size: btn,
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      _RoundButton(Icons.videocam_outlined, app.tr('Caméra (C)', 'Camera (C)'), g.toggleCamera),
-                      const SizedBox(width: 8),
-                      _RoundButton(Icons.pause_rounded, app.tr('Pause', 'Pause'), g.togglePause),
+                        const SizedBox(width: 6),
+                      ],
+                      _RoundButton(Icons.videocam_outlined, app.tr('Caméra (C)', 'Camera (C)'), g.toggleCamera, size: btn),
+                      const SizedBox(width: 6),
+                      _RoundButton(Icons.pause_rounded, app.tr('Pause (Échap)', 'Pause (Esc)'), g.togglePause, size: btn),
                     ],
                   ),
                   const SizedBox(height: 6),
-                  if (course is CityCourse)
-                    _MiniMap(
-                      game: g,
-                      course: course as CityCourse,
-                      size: math.min(wide ? 190.0 : 120.0, MediaQuery.sizeOf(context).height * 0.27),
+                  if (city != null)
+                    GestureDetector(
+                      onTap: () => openDriveMap(context, g, city),
+                      child: Tooltip(
+                        message: app.tr('Ouvrir la carte', 'Open the map'),
+                        child: _MiniMap(game: g, course: city, size: mapSize),
+                      ),
                     ),
                   const SizedBox(height: 4),
                   Wrap(
@@ -432,52 +517,72 @@ class _Hud extends StatelessWidget {
                     alignment: WrapAlignment.end,
                     children: [
                       if (!g.practice) _PenaltyChip(g.penalty),
-                      if (course is CityCourse && (course as CityCourse).kind.pro) _MissionChip(course as CityCourse),
+                      if (city != null && city.kind.pro) _MissionChip(city),
                     ],
                   ),
-                  if (course is CityCourse && (course as CityCourse).mission.leg == null)
+                  if (city != null && city.mission.leg == null)
                     const Text(
                       '© OpenStreetMap',
-                      style: TextStyle(fontSize: 10, color: Colors.white60, shadows: _shadow),
+                      style: TextStyle(fontSize: 9, color: Colors.white60, shadows: _shadow),
                     ),
                 ],
               ),
             ),
-            // Bottom centre: speed, limit, gear, indicators.
+            // Bottom centre: street, speed, limit, gear and indicators. The
+            // arrows, the gear and the speed are buttons too (indicators,
+            // reverse, horn), so the screen keeps few controls.
             Align(
               alignment: Alignment.bottomCenter,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-                decoration: BoxDecoration(
-                  color: const Color(0xB3080B14),
-                  borderRadius: BorderRadius.circular(60),
-                  border: Border.all(color: Colors.white12),
-                ),
-                child: Row(
+              child: Padding(
+                // Portrait phone: above the pedals; otherwise between them.
+                padding: EdgeInsets.only(bottom: compact && size.width < 600 ? 96 : 0),
+                child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(
-                      Icons.arrow_left_rounded,
-                      size: 40,
-                      color: (g.indicator < 0 || g.hazards) && blink ? Colors.greenAccent : Colors.white24,
-                    ),
-                    if (limit != null) ...[_LimitSign(limit, over: g.kmh > limit + 2), const SizedBox(width: 8)],
-                    _Speedo(kmh: g.kmh, limit: limit),
-                    const SizedBox(width: 8),
                     Container(
-                      width: 40,
-                      height: 40,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(color: g.reverse ? Colors.orange : Colors.white10, borderRadius: BorderRadius.circular(10)),
-                      child: Text(
-                        g.reverse ? 'R' : 'D',
-                        style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: g.reverse ? Colors.black : Colors.white),
+                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: const Color(0x8C000000),
+                        borderRadius: BorderRadius.circular(60),
+                        border: Border.all(color: Colors.white24),
                       ),
-                    ),
-                    Icon(
-                      Icons.arrow_right_rounded,
-                      size: 40,
-                      color: (g.indicator > 0 || g.hazards) && blink ? Colors.greenAccent : Colors.white24,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _Press(
+                            onTap: () => g.setIndicator(-1),
+                            child: Icon(
+                              Icons.arrow_left_rounded,
+                              size: compact ? 38 : 42,
+                              color: (g.indicator < 0 || g.hazards) && blink ? Colors.greenAccent : Colors.white38,
+                            ),
+                          ),
+                          if (limit != null) ...[_LimitSign(limit, over: g.kmh > limit + 2, size: compact ? 34 : 44), const SizedBox(width: 6)],
+                          _Press(onTap: g.horn, child: _Speedo(kmh: g.kmh, limit: limit, size: compact ? 58 : 78)),
+                          const SizedBox(width: 6),
+                          _Press(
+                            onTap: g.toggleReverse,
+                            child: Container(
+                              width: compact ? 32 : 38,
+                              height: compact ? 32 : 38,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(color: g.reverse ? Colors.orange : Colors.white10, borderRadius: BorderRadius.circular(9)),
+                              child: Text(
+                                g.reverse ? 'R' : 'D',
+                                style: TextStyle(fontSize: compact ? 17 : 21, fontWeight: FontWeight.w900, color: g.reverse ? Colors.black : Colors.white),
+                              ),
+                            ),
+                          ),
+                          _Press(
+                            onTap: () => g.setIndicator(1),
+                            child: Icon(
+                              Icons.arrow_right_rounded,
+                              size: compact ? 38 : 42,
+                              color: (g.indicator > 0 || g.hazards) && blink ? Colors.greenAccent : Colors.white38,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),
@@ -490,25 +595,43 @@ class _Hud extends StatelessWidget {
   }
 }
 
+/// Reacts on touch-down (indicators, gear, horn in the speed cluster).
+class _Press extends StatelessWidget {
+  const _Press({required this.onTap, required this.child});
+  final VoidCallback onTap;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Listener(
+    behavior: HitTestBehavior.opaque,
+    onPointerDown: (_) {
+      HapticFeedback.selectionClick();
+      onTap();
+    },
+    child: child,
+  );
+}
+
 class _RoundButton extends StatelessWidget {
-  const _RoundButton(this.icon, this.tooltip, this.onTap);
+  const _RoundButton(this.icon, this.tooltip, this.onTap, {this.size = 44});
   final IconData icon;
   final String tooltip;
   final VoidCallback onTap;
+  final double size;
 
   @override
   Widget build(BuildContext context) => Tooltip(
     message: tooltip,
     child: Material(
-      color: const Color(0xB3080B14),
-      shape: const CircleBorder(side: BorderSide(color: Colors.white24)),
+      color: const Color(0x8C000000),
+      shape: const CircleBorder(side: BorderSide(color: Colors.white30)),
       child: InkWell(
         customBorder: const CircleBorder(),
         onTap: () {
           HapticFeedback.selectionClick();
           onTap();
         },
-        child: SizedBox(width: 48, height: 48, child: Icon(icon, color: Colors.white)),
+        child: SizedBox(width: size, height: size, child: Icon(icon, color: Colors.white, size: size * 0.5)),
       ),
     ),
   );
@@ -584,22 +707,23 @@ class _PenaltyChip extends StatelessWidget {
 
 /// Speed in a round gauge; the arc turns amber then red over the limit.
 class _Speedo extends StatelessWidget {
-  const _Speedo({required this.kmh, required this.limit});
+  const _Speedo({required this.kmh, required this.limit, this.size = 84});
   final double kmh;
   final int? limit;
+  final double size;
 
   @override
   Widget build(BuildContext context) => SizedBox(
-    width: 84,
-    height: 84,
+    width: size,
+    height: size,
     child: CustomPaint(
       painter: _SpeedoPainter(kmh, limit),
       child: Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text('${kmh.round()}', style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w900, height: 1)),
-            const Text('km/h', style: TextStyle(fontSize: 11, color: Colors.white60)),
+            Text('${kmh.round()}', style: TextStyle(fontSize: size * 0.34, fontWeight: FontWeight.w900, height: 1)),
+            Text('km/h', style: TextStyle(fontSize: size * 0.13, color: Colors.white60)),
           ],
         ),
       ),
@@ -641,23 +765,24 @@ class _SpeedoPainter extends CustomPainter {
 }
 
 class _LimitSign extends StatelessWidget {
-  const _LimitSign(this.limit, {required this.over});
+  const _LimitSign(this.limit, {required this.over, this.size = 46});
   final int limit;
   final bool over;
+  final double size;
 
   @override
   Widget build(BuildContext context) => Container(
-    width: 46,
-    height: 46,
+    width: size,
+    height: size,
     alignment: Alignment.center,
     decoration: BoxDecoration(
       shape: BoxShape.circle,
       color: Colors.white,
-      border: Border.all(color: over ? Colors.orange : const Color(0xFFD0161B), width: 6),
+      border: Border.all(color: over ? Colors.orange : const Color(0xFFD0161B), width: size * 0.13),
     ),
     child: Text(
       '$limit',
-      style: const TextStyle(color: Colors.black, fontWeight: FontWeight.w900, fontSize: 16),
+      style: TextStyle(color: Colors.black, fontWeight: FontWeight.w900, fontSize: size * 0.35),
     ),
   );
 }
@@ -757,118 +882,41 @@ class _TouchControls extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final g = game;
-    // Scale the controls so both thumbs fit side by side on narrow phones.
-    final k = ((MediaQuery.sizeOf(context).width - 40) / 400).clamp(0.7, 1.0);
+    final size = MediaQuery.sizeOf(context);
+    // Small enough to leave the road visible, big enough for a thumb.
+    final k = (size.shortestSide / 430).clamp(0.72, 1.0);
     return SafeArea(
       child: Padding(
-        // Wide screens: pedals sit beside the speed cluster; narrow: above it.
-        padding: EdgeInsets.fromLTRB(14, 14, 14, MediaQuery.sizeOf(context).width > 640 ? 14 : 108),
+        padding: const EdgeInsets.fromLTRB(10, 10, 10, 8),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            // Left thumb: blinkers above, steering below.
-            Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _TapButton(icon: Icons.turn_left, active: g.indicator < 0, color: Colors.greenAccent, onTap: () => g.setIndicator(-1)),
-                    const SizedBox(width: 10),
-                    _TapButton(icon: Icons.turn_right, active: g.indicator > 0, color: Colors.greenAccent, onTap: () => g.setIndicator(1)),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _HoldButton(icon: Icons.chevron_left_rounded, size: Size(84 * k, 84 * k), onChange: (v) => g.left = v),
-                    const SizedBox(width: 12),
-                    _HoldButton(icon: Icons.chevron_right_rounded, size: Size(84 * k, 84 * k), onChange: (v) => g.right = v),
-                  ],
-                ),
-              ],
-            ),
+            // Left thumb: steering.
+            _HoldButton(icon: Icons.chevron_left_rounded, size: Size(70 * k, 70 * k), onChange: (v) => g.left = v),
+            SizedBox(width: 10 * k),
+            _HoldButton(icon: Icons.chevron_right_rounded, size: Size(70 * k, 70 * k), onChange: (v) => g.right = v),
             const Spacer(),
-            // Right thumb: gear above, brake and accelerator pedals.
-            Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _TapButton(icon: Icons.campaign, active: false, color: Colors.amber, onTap: g.horn),
-                    const SizedBox(width: 10),
-                    _TapButton(label: g.reverse ? 'R' : 'D', active: g.reverse, color: Colors.orange, onTap: g.toggleReverse),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    _HoldButton(
-                      label: app.tr('FREIN', 'BRAKE'),
-                      icon: Icons.keyboard_double_arrow_down_rounded,
-                      color: const Color(0xFFFF7A45),
-                      size: Size(92 * k, 74 * k),
-                      onChange: (v) => g.brake = v,
-                    ),
-                    const SizedBox(width: 12),
-                    _HoldButton(
-                      label: app.tr('ACCÉLÉRER', 'GAS'),
-                      icon: Icons.keyboard_double_arrow_up_rounded,
-                      color: const Color(0xFF2EE6A6),
-                      size: Size(88 * k, 116 * k),
-                      onChange: (v) => g.gas = v,
-                    ),
-                  ],
-                ),
-              ],
+            // Right thumb: brake and accelerator pedals.
+            _HoldButton(
+              label: app.tr('FREIN', 'BRAKE'),
+              icon: Icons.keyboard_double_arrow_down_rounded,
+              color: const Color(0xFFFF7A45),
+              size: Size(72 * k, 60 * k),
+              onChange: (v) => g.brake = v,
+            ),
+            SizedBox(width: 10 * k),
+            _HoldButton(
+              label: app.tr('GAZ', 'GAS'),
+              icon: Icons.keyboard_double_arrow_up_rounded,
+              color: const Color(0xFF2EE6A6),
+              size: Size(68 * k, 92 * k),
+              onChange: (v) => g.gas = v,
             ),
           ],
         ),
       ),
     );
   }
-}
-
-/// Toggle button (blinkers, gear): reacts on touch-down.
-class _TapButton extends StatelessWidget {
-  const _TapButton({this.label, this.icon, required this.active, required this.color, required this.onTap});
-  final String? label;
-  final IconData? icon;
-  final bool active;
-  final Color color;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) => Listener(
-    onPointerDown: (_) {
-      HapticFeedback.selectionClick();
-      onTap();
-    },
-    child: AnimatedContainer(
-      duration: const Duration(milliseconds: 120),
-      width: 64,
-      height: 50,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(14),
-        color: active ? color.withValues(alpha: 0.85) : const Color(0x99080B14),
-        border: Border.all(color: color.withValues(alpha: active ? 1 : 0.55), width: 2),
-        boxShadow: active ? [BoxShadow(color: color.withValues(alpha: .5), blurRadius: 14)] : null,
-      ),
-      child: icon != null
-          ? Icon(icon, size: 28, color: active ? Colors.black : Colors.white)
-          : Text(
-              label!,
-              style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: active ? Colors.black : Colors.white),
-            ),
-    ),
-  );
 }
 
 /// Held control (steering, pedals): on while a finger is on it.
@@ -918,15 +966,26 @@ class _HoldButtonState extends State<_HoldButton> {
             gradient: LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              colors: _down ? [c.withValues(alpha: .85), c.withValues(alpha: .55)] : [const Color(0xB31A2133), const Color(0xB3080B14)],
+              colors: _down ? [c.withValues(alpha: .85), c.withValues(alpha: .55)] : [const Color(0x80000000), const Color(0x99000000)],
             ),
-            border: Border.all(color: c.withValues(alpha: _down ? 1 : .5), width: 2),
+            border: Border.all(color: Colors.white.withValues(alpha: _down ? .8 : .25), width: 1.2),
             boxShadow: _down ? [BoxShadow(color: c.withValues(alpha: .45), blurRadius: 18)] : null,
           ),
+          // Coloured band along the bottom edge (white for steering).
+          foregroundDecoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(22),
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              stops: const [0, 0.9, 0.9, 1],
+              colors: [Colors.transparent, Colors.transparent, c.withValues(alpha: .85), c.withValues(alpha: .85)],
+            ),
+          ),
+          clipBehavior: Clip.antiAlias,
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(widget.icon, size: 38, color: _down ? Colors.black : Colors.white),
+              Icon(widget.icon, size: math.min(widget.size.width, widget.size.height) * 0.45, color: _down ? Colors.black : Colors.white),
               if (widget.label != null)
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -935,7 +994,7 @@ class _HoldButtonState extends State<_HoldButton> {
                     child: Text(
                       widget.label!,
                       style: TextStyle(
-                        fontSize: 13,
+                        fontSize: 11.5,
                         fontWeight: FontWeight.w900,
                         letterSpacing: 0.5,
                         color: _down ? Colors.black : Colors.white,

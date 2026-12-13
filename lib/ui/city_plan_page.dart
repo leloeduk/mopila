@@ -1,4 +1,3 @@
-import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
@@ -7,6 +6,7 @@ import 'package:vector_math/vector_math.dart' as vm;
 import '../drive/city_exam.dart';
 import '../drive/city_map.dart';
 import '../world/regions.dart';
+import 'city_map_view.dart';
 import 'common.dart';
 import 'launch.dart';
 
@@ -24,8 +24,18 @@ class _CityPlanPageState extends State<CityPlanPage> {
   late final Future<CityMap> _map = loadCityMap(widget.city);
   ui.Picture? _picture;
   Size? _pictureSize;
-  Poi? _sel;
   final _tc = TransformationController();
+  MapLabels? _labels;
+
+  /// Optional start point and destination (a named place or a free point).
+  vm.Vector2? _from;
+  Poi? _to;
+
+  /// Whether the next tap on the plan sets the start (otherwise the destination).
+  bool _pickStart = false;
+  List<RouteStep>? _route;
+  double _routeLen = 0;
+  bool _noRoute = false;
 
   @override
   void dispose() {
@@ -34,13 +44,43 @@ class _CityPlanPageState extends State<CityPlanPage> {
     super.dispose();
   }
 
+  void _setTo(CityMap m, Poi p) {
+    _to = p;
+    _pickStart = false;
+    _computeRoute(m);
+  }
+
+  /// Traces the drivable route between the two pins.
+  void _computeRoute(CityMap m) {
+    _route = null;
+    _routeLen = 0;
+    _noRoute = false;
+    final from = _from, to = _to;
+    if (from == null || to == null) return;
+    final r = m.route(m.nearestNode(from), m.nearestNode(to.pos));
+    if (r == null) {
+      _noRoute = true;
+      return;
+    }
+    _route = r;
+    _routeLen = r.fold(0.0, (a, s) => a + s.edge.length);
+  }
+
+  void _clear() => setState(() {
+    _from = null;
+    _to = null;
+    _route = null;
+    _noRoute = false;
+    _pickStart = false;
+  });
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFF1A1F27),
       appBar: AppBar(
-        backgroundColor: const Color(0xFF0B0F1A),
         title: Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
             CountryFlag(widget.city.country, width: 26),
             const SizedBox(width: 10),
@@ -57,10 +97,9 @@ class _CityPlanPageState extends State<CityPlanPage> {
               final p = await showModalBottomSheet<Poi>(
                 context: context,
                 isScrollControlled: true,
-                backgroundColor: const Color(0xFF131A2B),
                 builder: (_) => _PlaceSearch(map: m),
               );
-              if (p != null) setState(() => _sel = p);
+              if (p != null) setState(() => _setTo(m, p));
             },
           ),
         ],
@@ -76,10 +115,11 @@ class _CityPlanPageState extends State<CityPlanPage> {
           return LayoutBuilder(
             builder: (context, box) {
               final size = box.biggest;
-              final proj = _PlanProjection(m, size);
+              final proj = MapProjection(m, size, bottom: 120);
+              final labels = _labels ??= MapLabels(m);
               if (_picture == null || _pictureSize != size) {
                 _picture?.dispose();
-                _picture = _record(m, proj, size);
+                _picture = recordPlan(m, proj);
                 _pictureSize = size;
               }
               return Stack(
@@ -88,10 +128,13 @@ class _CityPlanPageState extends State<CityPlanPage> {
                     child: InteractiveViewer(
                       transformationController: _tc,
                       minScale: 1,
-                      maxScale: 12,
+                      maxScale: 14,
                       child: GestureDetector(
                         onTapUp: (d) => _tap(m, proj, d.localPosition),
-                        child: CustomPaint(size: size, painter: _PlanPainter(_picture!, m, proj, _sel)),
+                        child: CustomPaint(
+                          size: size,
+                          painter: _PlanPainter(_picture!, m, proj, _to, _from, _route, labels, _tc, size),
+                        ),
                       ),
                     ),
                   ),
@@ -110,7 +153,8 @@ class _CityPlanPageState extends State<CityPlanPage> {
     );
   }
 
-  void _tap(CityMap m, _PlanProjection proj, Offset at) {
+  /// A tap picks the place under the finger, or else the exact spot on the plan.
+  void _tap(CityMap m, MapProjection proj, Offset at) {
     final scale = _tc.value.getMaxScaleOnAxis();
     Poi? best;
     var bd = 22.0 / scale;
@@ -121,46 +165,125 @@ class _CityPlanPageState extends State<CityPlanPage> {
         best = p;
       }
     }
-    setState(() => _sel = best);
+    setState(() {
+      if (_pickStart) {
+        _from = best?.pos ?? proj.world(at);
+        _pickStart = false;
+        _computeRoute(m);
+      } else {
+        _setTo(m, best ?? Poi(app.tr('Point choisi', 'Chosen point'), 'address', proj.world(at)));
+      }
+    });
   }
+
+  Widget _pinChip({required String letter, required Color color, required String text, required bool active, required VoidCallback onTap}) =>
+      Expanded(
+        child: ChunkyCard(
+          onTap: onTap,
+          color: active ? color.withValues(alpha: .18) : Duo.card,
+          border: active ? color : Duo.line,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          child: Row(
+            children: [
+              CircleAvatar(
+                radius: 13,
+                backgroundColor: color,
+                child: Text(letter, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14, color: Colors.white)),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(text, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
+              ),
+            ],
+          ),
+        ),
+      );
 
   Widget _actions(BuildContext context) {
     final c = widget.city;
+    final to = _to;
+    final minutes = (_routeLen / 1000 / 30 * 60).ceil().clamp(1, 999);
     return Container(
       margin: const EdgeInsets.all(12),
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: const Color(0xF2131A2B),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Colors.white12),
-        boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 16)],
+        color: Duo.bg.withValues(alpha: .96),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: Duo.line, width: 2),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (_sel != null) ...[
-            Row(
-              children: [
-                Icon(poiStyle(_sel!.kind).$1, color: poiStyle(_sel!.kind).$2),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(_sel!.name, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+          Row(
+            children: [
+              _pinChip(
+                letter: 'A',
+                color: Duo.green,
+                text: _from == null ? app.tr('Départ : auto', 'Start: auto') : app.tr('Départ posé', 'Start set'),
+                active: _pickStart,
+                onTap: () => setState(() => _pickStart = !_pickStart),
+              ),
+              const SizedBox(width: 8),
+              _pinChip(
+                letter: 'B',
+                color: Duo.red,
+                text: to?.name ?? app.tr('Touche la carte', 'Tap the plan'),
+                active: !_pickStart,
+                onTap: () => setState(() => _pickStart = false),
+              ),
+              if (_from != null || to != null)
+                IconButton(
+                  tooltip: app.tr('Effacer', 'Clear'),
+                  onPressed: _clear,
+                  icon: const Icon(Icons.close_rounded),
                 ),
-                IconButton(onPressed: () => setState(() => _sel = null), icon: const Icon(Icons.close)),
-              ],
+            ],
+          ),
+          if (_pickStart)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(app.tr('Touche la carte pour placer le départ A.', 'Tap the plan to place the start A.'),
+                  style: const TextStyle(color: Duo.green, fontWeight: FontWeight.w800)),
+            )
+          else if (_route != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                '${_routeLen >= 1000 ? '${(_routeLen / 1000).toStringAsFixed(1)} km' : '${_routeLen.round()} m'} · ~$minutes min',
+                style: const TextStyle(color: Duo.blue, fontWeight: FontWeight.w900, fontSize: 16),
+              ),
+            )
+          else if (_noRoute)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(app.tr('Aucun itinéraire entre ces deux points.', 'No route between these two points.'),
+                  style: const TextStyle(color: Duo.orange, fontWeight: FontWeight.w800)),
+            )
+          else if (to != null && _from == null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(app.tr('Pose un départ A pour tracer l\'itinéraire, ou conduis avec un départ automatique.',
+                  'Set a start A to trace the route, or drive with an automatic start.'),
+                  style: const TextStyle(color: Duo.sub, fontSize: 12.5)),
             ),
-            FilledButton.icon(
-              onPressed: () => startDrive(context, Mission(MissionKind.free, city: c, destination: _sel!.name)),
-              icon: const Icon(Icons.navigation),
-              label: Text(app.tr('Y aller en voiture (GPS)', 'Drive there (GPS)')),
-            ),
-          ] else ...[
-            Text(
-              app.tr('Touchez un lieu sur le plan, ou lancez :', 'Tap a place on the plan, or start:'),
-              style: const TextStyle(color: Colors.white70),
-            ),
-            const SizedBox(height: 8),
+          const SizedBox(height: 10),
+          if (to != null)
+            ChunkyButton(
+              onTap: () => startDrive(
+                context,
+                Mission(MissionKind.free, city: c, destination: to.name, destPos: to.pos, startPos: _from),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Icon(Icons.navigation_rounded),
+                  const SizedBox(width: 8),
+                  Flexible(child: Text(app.tr('Y ALLER EN VOITURE', 'DRIVE THERE'), overflow: TextOverflow.ellipsis)),
+                ],
+              ),
+            )
+          else
             Wrap(
               spacing: 8,
               runSpacing: 8,
@@ -179,102 +302,69 @@ class _CityPlanPageState extends State<CityPlanPage> {
                   ),
               ],
             ),
-          ],
         ],
       ),
     );
   }
 
-  /// The static plan (areas, roads, buildings) recorded once.
-  ui.Picture _record(CityMap m, _PlanProjection p, Size size) {
-    final rec = ui.PictureRecorder();
-    final c = Canvas(rec);
-    Path poly(List<vm.Vector2> ring) {
-      final path = Path();
-      for (var i = 0; i < ring.length; i++) {
-        final o = p.of(ring[i]);
-        i == 0 ? path.moveTo(o.dx, o.dy) : path.lineTo(o.dx, o.dy);
-      }
-      return path..close();
-    }
-
-    if (m.sea != null) c.drawPath(poly(m.sea!.ring), Paint()..color = const Color(0xFF1E4F7A));
-    for (final a in m.areas) {
-      final color = switch (a.kind) {
-        'water' || 'pool' => const Color(0xFF1E4F7A),
-        'park' || 'grass' || 'pitch' => const Color(0xFF2A4A2C),
-        'sand' => const Color(0xFF5A5040),
-        _ => const Color(0xFF262C36),
-      };
-      c.drawPath(poly(a.ring), Paint()..color = color);
-    }
-    final bPaint = Paint()..color = const Color(0xFF3B4250);
-    for (final b in m.buildings) {
-      c.drawPath(poly(b.ring), bPaint);
-    }
-    final road = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-    for (final rankPass in [0, 1, 2, 3, 4, 5]) {
-      for (final e in m.edges) {
-        if (e.rank != rankPass) continue;
-        road
-          ..strokeWidth = math.max(0.8, e.width * p.scale)
-          ..color = e.sand
-              ? const Color(0xFF8A7A5C)
-              : (e.rank >= 3 ? const Color(0xFFF2C94C) : (e.rank >= 1 ? const Color(0xFFD9DEE6) : const Color(0xFF8D96A3)));
-        final path = Path()..moveTo(p.of(e.pts.first).dx, p.of(e.pts.first).dy);
-        for (final q in e.pts.skip(1)) {
-          final o = p.of(q);
-          path.lineTo(o.dx, o.dy);
-        }
-        c.drawPath(path, road);
-      }
-    }
-    return rec.endRecording();
-  }
-}
-
-class _PlanProjection {
-  _PlanProjection(CityMap m, Size size) {
-    final w = m.boundsMax.x - m.boundsMin.x, h = m.boundsMax.y - m.boundsMin.y;
-    scale = math.min(size.width / w, (size.height - 120) / h);
-    origin = Offset((size.width - w * scale) / 2, (size.height - 120 - h * scale) / 2);
-    _min = m.boundsMin;
-    _maxY = m.boundsMax.y;
-  }
-  late final double scale, _maxY;
-  late final vm.Vector2 _min;
-  late final Offset origin;
-
-  Offset of(vm.Vector2 v) => origin + Offset((v.x - _min.x) * scale, (_maxY - v.y) * scale);
 }
 
 class _PlanPainter extends CustomPainter {
-  _PlanPainter(this.picture, this.m, this.p, this.sel);
+  _PlanPainter(this.picture, this.m, this.p, this.to, this.from, this.route, this.labels, this.tc, this.size) : super(repaint: tc);
   final ui.Picture picture;
   final CityMap m;
-  final _PlanProjection p;
-  final Poi? sel;
+  final MapProjection p;
+  final MapLabels labels;
+  final TransformationController tc;
+  final Size size;
+  final Poi? to;
+  final vm.Vector2? from;
+  final List<RouteStep>? route;
+
+  void _pin(Canvas c, Offset o, Color color, String letter) {
+    c.drawCircle(o, 11, Paint()..color = Colors.white);
+    c.drawCircle(o, 8.5, Paint()..color = color);
+    final tp = TextPainter(
+      text: TextSpan(text: letter, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 11)),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    tp.paint(c, o - Offset(tp.width / 2, tp.height / 2));
+  }
 
   @override
   void paint(Canvas c, Size size) {
     c.drawPicture(picture);
-    for (final poi in m.pois) {
-      final (_, color) = poiStyle(poi.kind);
-      final o = p.of(poi.pos);
-      c.drawCircle(o, 3.2, Paint()..color = color);
+    labels.paint(c, p, tc.value.getMaxScaleOnAxis(), visiblePlanRect(tc, size));
+    final r = route;
+    if (r != null && r.isNotEmpty) {
+      final path = Path();
+      var first = true;
+      for (final s in r) {
+        final pts = s.from == s.edge.a ? s.edge.pts : s.edge.pts.reversed.toList();
+        for (final q in pts) {
+          final o = p.of(q);
+          if (first) {
+            path.moveTo(o.dx, o.dy);
+            first = false;
+          } else {
+            path.lineTo(o.dx, o.dy);
+          }
+        }
+      }
+      final line = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round;
+      c.drawPath(path, line..strokeWidth = 6..color = Colors.white);
+      c.drawPath(path, line..strokeWidth = 3.6..color = Duo.blue);
     }
-    if (sel != null) {
-      final o = p.of(sel!.pos);
-      c.drawCircle(o, 9, Paint()..color = const Color(0x6600E676));
-      c.drawCircle(o, 4.5, Paint()..color = const Color(0xFF00E676));
-    }
+    if (from != null) _pin(c, p.of(from!), Duo.green, 'A');
+    if (to != null) _pin(c, p.of(to!.pos), Duo.red, 'B');
   }
 
   @override
-  bool shouldRepaint(_PlanPainter old) => old.sel != sel || old.picture != picture;
+  bool shouldRepaint(_PlanPainter old) =>
+      old.to != to || old.from != from || old.route != route || old.picture != picture || old.labels != labels;
 }
 
 class _PlaceSearch extends StatefulWidget {

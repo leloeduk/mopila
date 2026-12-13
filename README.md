@@ -106,6 +106,20 @@ python tool/fetch_city.py kinshasa    # une ville (re-téléchargée)
 N'importe quelle ville du monde marche : ajouter une entrée dans `CITIES` (`tool/fetch_city.py`) et dans
 `cities` (`lib/world/regions.dart`, avec `hasMap: true`).
 
+**Pointe-Noire en entier.** Toute la commune (Lumumba, Mvoumvou, Tié-Tié, Loandjili, Mongo-Mpoukou, Ngoyo,
+environ 18 × 19 km) est téléchargée en plusieurs morceaux puis découpée en tuiles de 400 m :
+
+```sh
+pip install shapely mapbox_earcut numpy   # une fois
+python tool/fetch_city.py pointe_noire    # environ 20 à 40 min selon les serveurs Overpass
+```
+
+`assets/city/pointe_noire.json` garde les routes, feux, STOP, zones, mer et lieux ; les bâtiments et les arbres
+vont dans `assets/city/pointe_noire/<x>_<z>.json`. En conduite, `CityWorld.stream()` construit les tuiles à moins
+de 650 m de la voiture (une par image) et retire celles au-delà de 900 m ; les examens partent du centre-ville
+(`HOME` dans `fetch_city.py`) vers des lieux atteignables. Si le téléchargement s'interrompt, relancer la même
+commande : les morceaux déjà reçus sont gardés. Les autres villes restent en un seul fichier.
+
 Routes nationales (`lib/world/regions.dart`, `corridors`) : RN1 Pointe-Noire → Brazzaville, RN2 Brazzaville → Ouesso,
 RN1 Kinshasa → Matadi → Boma, Lubumbashi → Likasi → Kolwezi. Chaque étape (ville à ville) est générée en 3D par
 `lib/world/road_trip.dart` : ville de départ, route nationale en savane ou en forêt, village à mi-chemin, ville d'arrivée,
@@ -121,6 +135,13 @@ limitations 50/80 km/h ; distances réelles raccourcies.
   code, ses chauffeurs le rejoignent, elle suit leurs résultats (`companies/{code}/drivers/{uid}` dans Firestore).
 - **Panneaux publicitaires** dans la ville 3D (`lib/world/billboards.dart`) : messages de sécurité routière et
   emplacements « Votre pub ici » (`adSlots`) pour des partenaires.
+
+Textures de la ville (`assets/textures/`, JPG 512–1024 px) : sol sableux et pistes en latérite comme à Pointe-Noire,
+asphalte, herbe, pavés, océan, façades enduites et toits en tôle ondulée. Chargées par `DriveMaterials.loadTextures()`
+(`lib/drive/city_world.dart`) ; si elles manquent, la ville garde ses couleurs unies. Les textures de sol, d'herbe,
+de pavés et d'océan sont générées par `python tool/procedural_textures.py` (raccordables, sans licence tierce).
+Bouées de sauvetage (`assets/models/lifebuoy.glb`) sur le front de mer des villes côtières.
+Sources et licences de chaque fichier : `assets/ASSET_LICENSES.md`.
 
 Données © les contributeurs OpenStreetMap, licence ODbL.
 

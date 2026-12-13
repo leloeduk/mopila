@@ -46,6 +46,7 @@ dependencies:
   web: ^1.1.2
   path_provider: ^2.1.6
   file_picker: ^13.4.1
+  image: ^4.13.1
 
 dev_dependencies:
   flutter_test:
@@ -69,6 +70,8 @@ flutter:
   # the material Icons class.
   assets:
     - assets/city/
+    - assets/city/pointe_noire/
+    - assets/textures/
     - flutter_scene_generated/
     - path: flutter_scene_generated/metal_ios/
       platforms:

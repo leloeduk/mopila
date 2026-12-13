@@ -60,7 +60,10 @@ class GameAssets {
     final r = math.Random(7);
     _buildTextures(r);
 
-    glass = _pbr(0.02, 0.03, 0.04, rough: 0.05, metal: 0.2);
+    // Tinted, see-through glass: the drivers show behind the windows.
+    glass = _pbr(0.02, 0.03, 0.04, rough: 0.05, metal: 0.2)
+      ..baseColorFactor = vm.Vector4(0.02, 0.03, 0.04, 0.62)
+      ..alphaMode = AlphaMode.blend;
     tire = _pbr(0.03, 0.03, 0.03, rough: 0.85);
     rim = _pbr(0.75, 0.75, 0.78, rough: 0.25, metal: mobile ? 0.3 : 1);
     trim = _pbr(0.04, 0.04, 0.045, rough: 0.5);
@@ -475,9 +478,28 @@ class CarModel extends Vehicle {
     bool sporty = false,
     PhysicallyBasedMaterial? roofPaint,
     Node? roofSign,
+    Node? shell,
   }) {
     bodyNode = Node();
     root.add(bodyNode);
+    if (shell != null) {
+      // A modelled body (Blender): only the lights and wheels are added.
+      bodyNode
+        ..add(shell)
+        ..add(_part(a.lightBox, a.headlight, 0.6, 0.66, 2.2))
+        ..add(_part(a.lightBox, a.headlight, -0.6, 0.66, 2.2))
+        ..add(tailLight(a.lightBox, 0.6, 0.72, -2.2))
+        ..add(tailLight(a.lightBox, -0.6, 0.72, -2.2))
+        ..add(indicator(0.82, 0.66, 2.19))
+        ..add(indicator(-0.82, 0.66, 2.19))
+        ..add(indicator(0.82, 0.72, -2.19))
+        ..add(indicator(-0.82, 0.72, -2.19));
+      if (roofSign != null) bodyNode.add(roofSign..position = vm.Vector3(0, 1.43, -0.1));
+      for (final (x, z) in [(0.86, 1.4), (-0.86, 1.4), (0.86, -1.4), (-0.86, -1.4)]) {
+        addWheel(x, 0.36, z);
+      }
+      return;
+    }
     bodyNode
       ..add(_part(a.chassis, body, 0, 0.55, 0))
       ..add(_part(a.cabin, a.glass, 0, 1.025, -0.25))

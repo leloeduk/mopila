@@ -161,6 +161,17 @@ class CityMap {
   final List<vm.Vector2> trees = [];
   final List<Poi> pois = [];
 
+  /// Where drives start by default (the city centre).
+  late final vm.Vector2 home;
+
+  /// Whole cities are split in square tiles of [tileSize] m whose buildings
+  /// and trees are loaded around the car ([loadTile]); 0 = everything is in
+  /// [buildings] and [trees] from the start.
+  double tileSize = 0;
+  String _tileDir = '';
+  final Set<String> _tileKeys = {};
+  bool get tiled => tileSize > 0;
+
   // Spatial hash for edges and buildings (cell size in metres).
   static const cell = 40.0;
   final Map<int, List<Edge>> _edgeGrid = {};
@@ -179,11 +190,8 @@ class CityMap {
   factory CityMap.fromJson(Map<String, dynamic> j) => CityMap._()..parse(j);
 
   void parse(Map<String, dynamic> j) {
-    double d(num v) => v / 10.0;
-    List<vm.Vector2> ring(List<dynamic> flat) => [
-      for (var i = 0; i + 1 < flat.length; i += 2)
-        vm.Vector2(d(flat[i] as num), d(flat[i + 1] as num)),
-    ];
+    const d = _d;
+    const ring = _ring;
 
     name = j['name'] as String;
     attribution = j['attribution'] as String;
@@ -199,14 +207,22 @@ class CityMap {
       final pts = [nodes[a], ...ring(e[2] as List), nodes[bb]];
       final rank = e[4] as int;
       final v = e[9] as int;
+      final name = (e[5] as int) >= 0 ? names[e[5] as int] : null;
+      var width = (e[3] as num).toDouble();
+      // The boulevards of Pointe-Noire and Brazzaville are wide (two lanes
+      // each way and a central reservation): OSM's default width is too thin.
+      if (e[7] != 1 && (rank >= 4 || (name != null && name.startsWith('Boulevard')))) {
+        // A divided boulevard is two one-way ways: widen each carriageway less.
+        width = e[6] == 1 ? math.min(12.0, math.max(width * 1.25, 7.5)) : math.min(24.0, math.max(width * 1.4, 14.0));
+      }
       final edge = Edge(
         i,
         a,
         bb,
         pts,
-        (e[3] as num).toDouble(),
+        width,
         rank,
-        (e[5] as int) >= 0 ? names[e[5] as int] : null,
+        name,
         e[6] == 1,
         e[7] == 1,
         e[8] == 1,
@@ -232,17 +248,7 @@ class CityMap {
       final ring = (incident[n] ?? const <Edge>[]).any((x) => x.roundabout);
       _control[e.id * 100000 + n] = ring ? Control.roundabout : Control.giveWay;
     }
-    for (final raw in (j['buildings'] as List)) {
-      final r = raw as List;
-      buildings.add(
-        Building(
-          d(r[0] as num),
-          r[1] as int,
-          ring(r[2] as List),
-          (r[3] as List).cast<int>(),
-        ),
-      );
-    }
+    final bs = [for (final raw in (j['buildings'] as List? ?? const [])) _building(raw as List)];
     for (final raw in (j['areas'] as List)) {
       final r = raw as List;
       areas.add(
@@ -256,7 +262,7 @@ class CityMap {
     for (final r in (j['rails'] as List)) {
       rails.add(ring(r as List));
     }
-    trees.addAll(ring(j['trees'] as List));
+    trees.addAll(ring(j['trees'] as List? ?? const []));
     for (final raw in (j['pois'] as List)) {
       final r = raw as List;
       pois.add(
@@ -267,7 +273,54 @@ class CityMap {
         ),
       );
     }
+    final h = j['home'] as List?;
+    home = h != null ? vm.Vector2(d(h[0] as num), d(h[1] as num)) : (boundsMin + boundsMax) * 0.5;
+    final t = j['tiles'] as Map<String, dynamic>?;
+    if (t != null) {
+      tileSize = d(t['size'] as num);
+      _tileDir = t['dir'] as String;
+      _tileKeys.addAll((t['keys'] as List).cast<String>());
+    }
     _index();
+    addBuildings(bs);
+  }
+
+  /// Buildings and trees of tile ([ix], [iz]) of a tiled city; null when the
+  /// tile is empty (sea, bush) or the city is not tiled.
+  Future<({List<Building> buildings, List<vm.Vector2> trees})?> loadTile(int ix, int iz) async {
+    final k = '${ix}_$iz';
+    if (!_tileKeys.contains(k)) return null;
+    final j = jsonDecode(await rootBundle.loadString('$_tileDir$k.json')) as Map<String, dynamic>;
+    return (
+      buildings: [for (final raw in j['b'] as List) _building(raw as List)],
+      trees: _ring(j['t'] as List),
+    );
+  }
+
+  /// Adds [bs] to [buildings] and to the collision grid.
+  void addBuildings(Iterable<Building> bs) {
+    for (final b in bs) {
+      buildings.add(b);
+      for (var cx = (b.min.x / cell).floor(); cx <= (b.max.x / cell).floor(); cx++) {
+        for (var cz = (b.min.y / cell).floor(); cz <= (b.max.y / cell).floor(); cz++) {
+          _bGrid.putIfAbsent(_key(cx, cz), () => []).add(b);
+        }
+      }
+    }
+  }
+
+  /// Removes buildings of an unloaded tile.
+  void removeBuildings(List<Building> bs) {
+    if (bs.isEmpty) return;
+    final gone = bs.toSet();
+    buildings.removeWhere(gone.contains);
+    for (final b in bs) {
+      for (var cx = (b.min.x / cell).floor(); cx <= (b.max.x / cell).floor(); cx++) {
+        for (var cz = (b.min.y / cell).floor(); cz <= (b.max.y / cell).floor(); cz++) {
+          _bGrid[_key(cx, cz)]?.remove(b);
+        }
+      }
+    }
   }
 
   void _index() {
@@ -288,15 +341,6 @@ class CityMap {
             cz <= ((z1 + pad) / cell).floor();
             cz++) {
           _edgeGrid.putIfAbsent(_key(cx, cz), () => []).add(e);
-        }
-      }
-    }
-    for (final b in buildings) {
-      for (var cx = (b.min.x / cell).floor(); cx <= (b.max.x / cell).floor(); cx++) {
-        for (var cz = (b.min.y / cell).floor();
-            cz <= (b.max.y / cell).floor();
-            cz++) {
-          _bGrid.putIfAbsent(_key(cx, cz), () => []).add(b);
         }
       }
     }
@@ -345,7 +389,9 @@ class CityMap {
 
   /// Shortest drivable route from node [start] to node [goal]. If
   /// [avoidFirst] is given, the route may not start along it.
-  List<RouteStep>? route(int start, int goal, {Edge? avoidFirst}) {
+  /// Routes costing more than [maxCost] (about metres) are not searched:
+  /// keeps planning fast on a whole city.
+  List<RouteStep>? route(int start, int goal, {Edge? avoidFirst, double maxCost = double.infinity}) {
     final dist = <int, double>{start: 0};
     final prev = <int, RouteStep>{};
     final queue = SplayTreeSet<(double, int)>((x, y) {
@@ -357,6 +403,7 @@ class CityMap {
       queue.remove(cur);
       final n = cur.$2;
       if (n == goal) break;
+      if (cur.$1 > maxCost) break;
       if (cur.$1 > (dist[n] ?? double.infinity)) continue;
       for (final e in incident[n] ?? const <Edge>[]) {
         if (!e.drivable || !canDrive(e, n)) continue;
@@ -387,6 +434,21 @@ class CityMap {
   int nearestNode(vm.Vector2 p) {
     var best = -1;
     var bd = double.infinity;
+    // Look in growing circles first (a whole city has tens of thousands of nodes).
+    for (final r in const [0.0, 120.0, 400.0, 1200.0]) {
+      for (final e in edgesNear(p, r)) {
+        if (!e.drivable) continue;
+        for (final i in [e.a, e.b]) {
+          final d = (nodes[i] - p).length2;
+          if (d < bd) {
+            bd = d;
+            best = i;
+          }
+        }
+      }
+      // Anything nearer would lie in a cell already searched.
+      if (best >= 0 && math.sqrt(bd) <= r) return best;
+    }
     for (var i = 0; i < nodes.length; i++) {
       final es = incident[i];
       if (es == null || !es.any((e) => e.drivable)) continue;
@@ -419,3 +481,12 @@ double turnAngle(vm.Vector2 a, vm.Vector2 b) {
   final cross = a.y * b.x - a.x * b.y;
   return math.atan2(cross, a.dot(b));
 }
+
+double _d(num v) => v / 10.0;
+
+List<vm.Vector2> _ring(List<dynamic> flat) => [
+  for (var i = 0; i + 1 < flat.length; i += 2) vm.Vector2(_d(flat[i] as num), _d(flat[i + 1] as num)),
+];
+
+Building _building(List<dynamic> r) =>
+    Building(_d(r[0] as num), r[1] as int, _ring(r[2] as List), (r[3] as List).cast<int>());

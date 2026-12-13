@@ -252,7 +252,7 @@ class DailyChallenges extends StatelessWidget {
                 child: Row(
                   children: [
                     Icon(app.challengeDone(c) ? Icons.check_circle : Icons.radio_button_unchecked,
-                        color: app.challengeDone(c) ? Colors.greenAccent : Colors.white38, size: 20),
+                        color: app.challengeDone(c) ? Duo.green : Colors.white38, size: 20),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Column(
@@ -267,8 +267,8 @@ class DailyChallenges extends StatelessWidget {
                           LinearProgressIndicator(
                             value: app.challengeProgress(c) / c.target,
                             minHeight: 4,
-                            color: Colors.greenAccent,
-                            backgroundColor: Colors.white10,
+                            color: Duo.green,
+                            backgroundColor: Duo.line,
                           ),
                         ],
                       ),
@@ -283,8 +283,70 @@ class DailyChallenges extends StatelessWidget {
                   ],
                 ),
               ),
+            if (app.activeBonus case final b?) _BonusRow(b),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// The endless bonus challenge shown once the daily ones are done.
+class _BonusRow extends StatelessWidget {
+  const _BonusRow(this.b);
+  final Challenge b;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = app.bonusProgress(b);
+    final km = b.stat == 'meters';
+    return Container(
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: Duo.yellow.withValues(alpha: .12),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: Duo.yellow, width: 2),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.bolt_rounded, color: Duo.yellow, size: 20),
+              const SizedBox(width: 4),
+              Text(
+                app.tr('DÉFI BONUS N°${app.bonusDone + 1}', 'BONUS CHALLENGE #${app.bonusDone + 1}'),
+                style: const TextStyle(fontWeight: FontWeight.w900, color: Duo.yellow, fontSize: 13),
+              ),
+              const Spacer(),
+              Text('+${20 + 5 * (app.bonusDone > 20 ? 20 : app.bonusDone)} XP',
+                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: Duo.yellow)),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(app.t(b.text), style: const TextStyle(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Expanded(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: LinearProgressIndicator(value: p / b.target, minHeight: 8, color: Duo.yellow, backgroundColor: Duo.line),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(km ? '${(p / 1000).toStringAsFixed(1)}/${(b.target / 1000).toStringAsFixed(1)} km' : '$p/${b.target}',
+                  style: const TextStyle(fontSize: 12, color: Duo.sub)),
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(app.tr('Les défis bonus ne s\'arrêtent jamais : un nouveau arrive à chaque réussite.',
+                'Bonus challenges never stop: a new one arrives every time you finish.'),
+                style: const TextStyle(fontSize: 11.5, color: Duo.sub)),
+          ),
+        ],
       ),
     );
   }

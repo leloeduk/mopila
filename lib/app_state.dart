@@ -130,7 +130,33 @@ const challengePool = <Challenge>[
   Challenge('stops3', L('Marque 3 arrêts parfaits au STOP', 'Make 3 perfect stops at STOP signs'), 'stop_ok', 3),
   Challenge('blink5', L('Mets le clignotant à 5 virages', 'Indicate at 5 turns'), 'indicator_ok', 5),
   Challenge('yard1', L('Réussis un exercice du plateau', 'Pass a yard exercise'), 'exercise_ok', 1, needs: Stage.plateau),
+  Challenge('code20', L('Réponds juste à 20 questions du code', 'Answer 20 code questions correctly'), 'code_correct', 20),
+  Challenge('answer30', L('Réponds à 30 questions du code', 'Answer 30 code questions'), 'code_answered', 30),
+  Challenge('km1', L('Roule 1 km en ville', 'Drive 1 km in town'), 'meters', 1000),
+  Challenge('km5', L('Roule 5 km en ville', 'Drive 5 km in town'), 'meters', 5000),
+  Challenge('stops6', L('Marque 6 arrêts parfaits au STOP', 'Make 6 perfect stops at STOP signs'), 'stop_ok', 6),
+  Challenge('blink10', L('Mets le clignotant à 10 virages', 'Indicate at 10 turns'), 'indicator_ok', 10),
+  Challenge('night1', L('Conduis de nuit', 'Drive at night'), 'night_drive', 1),
+  Challenge('lesson2', L('Termine 2 leçons du cours', 'Finish 2 course lessons'), 'lesson_done', 2),
+  Challenge('park1', L('Réussis un créneau', 'Pass a parallel parking'), 'parallel_ok', 1, needs: Stage.plateau),
+  Challenge('clean1', L('Un exercice du plateau sans faute', 'A fault-free yard exercise'), 'clean_exercise', 1, needs: Stage.plateau),
 ];
+
+/// Endless bonus challenges: once the three daily ones are done, number [k]
+/// (0, 1, 2…) appears, then [k] + 1, and so on. The stat rotates and the
+/// target grows every four challenges, so there is always something next.
+Challenge bonusChallenge(int k) {
+  const steps = [('meters', 1000), ('code_correct', 5), ('stop_ok', 2), ('indicator_ok', 3)];
+  final (stat, step) = steps[k % steps.length];
+  final n = step * (1 + k ~/ steps.length ~/ 2);
+  final text = switch (stat) {
+    'meters' => L('Roule ${n / 1000} km de plus', 'Drive ${n / 1000} km more'),
+    'code_correct' => L('Réponds juste à $n questions de plus', 'Answer $n more questions correctly'),
+    'stop_ok' => L('Marque $n arrêts parfaits de plus au STOP', 'Make $n more perfect stops'),
+    _ => L('Mets le clignotant à $n virages de plus', 'Indicate at $n more turns'),
+  };
+  return Challenge('bonus$k', text, stat, n);
+}
 
 String dayKey(DateTime d) =>
     '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
@@ -249,6 +275,23 @@ class AppState extends ChangeNotifier {
   Lang lang = Lang.fr;
   bool highQuality = true;
 
+  /// Garage: the vehicle the player drives (PlayerVehicleKind name) and the
+  /// paint of the driving-school car.
+  String vehicleKind = 'car';
+  int carColor = 0;
+
+  void setVehicle({String? kind, int? color}) {
+    if (kind != null) {
+      vehicleKind = kind;
+      _prefs?.setString('vehicle', kind);
+    }
+    if (color != null) {
+      carColor = color;
+      _prefs?.setInt('car_color', color);
+    }
+    notifyListeners();
+  }
+
   /// Sound options (engine, road events, voice), shared by every profile.
   final SoundSettings sound = SoundSettings();
 
@@ -329,6 +372,22 @@ class AppState extends ChangeNotifier {
 
   bool get licensed => Stage.values.every((s) => passed[s]!);
 
+  /// Set when the last result delivered the licence (the result screen
+  /// then offers the certificate).
+  bool justLicensed = false;
+
+  /// Date the licence was delivered (older profiles: today).
+  DateTime get licenceDate {
+    final d = profile.stats['licence_day'];
+    return d == null ? clock() : DateTime.fromMillisecondsSinceEpoch(d * 86400000);
+  }
+
+  /// Certificate number (stable for the profile).
+  String get licenceNumber {
+    final n = profile.stats['licence_no'] ?? (100000 + profileId.hashCode.abs() % 899999);
+    return 'MOP-${country.code}-$n';
+  }
+
   /// A stage is open once every stage before it is passed.
   bool unlocked(Stage s) => Stage.values.takeWhile((x) => x != s).every((x) => passed[x]!);
 
@@ -348,6 +407,8 @@ class AppState extends ChangeNotifier {
       // Phones default to fast graphics (no shadows / ambient occlusion).
       highQuality = p.getBool('hq') ??
           (!kIsWeb && defaultTargetPlatform != TargetPlatform.android && defaultTargetPlatform != TargetPlatform.iOS);
+      vehicleKind = p.getString('vehicle') ?? 'car';
+      carColor = p.getInt('car_color') ?? 0;
     } catch (_) {
       // Storage unavailable (private window): progress lives in memory.
     }
@@ -406,6 +467,9 @@ class AppState extends ChangeNotifier {
     _prefs?.setString('profile_$profileId', jsonEncode(profile.toJson()));
   }
 
+  /// Tells the screens that the progress changed.
+  void touch() => notifyListeners();
+
   void setName(String name) {
     profile.name = name.trim();
     save();
@@ -432,8 +496,16 @@ class AppState extends ChangeNotifier {
     if (s == Stage.city) profile.examAttempts++;
     if (score > best[s]!) best[s] = score;
     final first = success && !passed[s]!;
+    final wasLicensed = licensed;
     if (success) {
       passed[s] = true;
+      if (!wasLicensed && licensed) {
+        // Licence delivered: date and certificate number, kept with the profile.
+        final now = clock();
+        profile.stats['licence_day'] = now.millisecondsSinceEpoch ~/ 86400000;
+        profile.stats['licence_no'] = 100000 + math.Random(now.microsecondsSinceEpoch).nextInt(899999);
+        justLicensed = true;
+      }
       final xp = switch (s) { Stage.code => 100, Stage.plateau => 150, Stage.city => 300 };
       final n = _stageName(s);
       addXp(
@@ -531,9 +603,43 @@ class AppState extends ChangeNotifier {
         }
       }
     }
+    _bonusStep(name, n);
     _checkBadges();
     save();
     notifyListeners();
+  }
+
+  /// Number of bonus challenges finished today.
+  int get bonusDone => profile.todayDone.where((i) => i.startsWith('bonus')).length;
+
+  bool get dailyAllDone => todayChallenges.every((c) => profile.todayDone.contains(c.id));
+
+  /// The bonus challenge being played now (null while the daily ones are open).
+  Challenge? get activeBonus => dailyAllDone ? bonusChallenge(bonusDone) : null;
+
+  /// Progress of the active bonus challenge, counted from when it started.
+  int bonusProgress(Challenge b) =>
+      math.min(b.target, (profile.today[b.stat] ?? 0) - (profile.today['_${b.id}'] ?? (profile.today[b.stat] ?? 0)));
+
+  void _bonusStep(String name, int n) {
+    final b = activeBonus;
+    if (b == null) return;
+    final key = '_${b.id}';
+    // First sight of this challenge: start counting before the current event.
+    profile.today.putIfAbsent(key, () => math.max(0, (profile.today[b.stat] ?? 0) - (b.stat == name ? n : 0)));
+    if (bonusProgress(b) < b.target) return;
+    final k = bonusDone;
+    profile.todayDone.add(b.id);
+    final xp = 20 + 5 * math.min<int>(k, 20);
+    rewards.add(Reward('🎯', L('Défi bonus n°${k + 1}', 'Bonus challenge #${k + 1}'), subtitle: b.text, xp: xp));
+    addXp(xp);
+    if ((k + 1) % 5 == 0) {
+      rewards.add(Reward('🌟', L('${k + 1} défis bonus aujourd\'hui !', '${k + 1} bonus challenges today!'), xp: 100, big: true));
+      addXp(100);
+    }
+    // The next one starts from now.
+    final next = bonusChallenge(k + 1);
+    profile.today['_${next.id}'] = profile.today[next.stat] ?? 0;
   }
 
   void _checkBadges({bool silent = false}) {

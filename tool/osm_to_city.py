@@ -1,7 +1,12 @@
 """Converts an Overpass JSON export into the compact city file the game loads.
 
 Usage:
-    python tool/osm_to_city.py SRC.osm.json DST.json [south,west,north,east] [name]
+    python tool/osm_to_city.py SRC.osm.json DST.json [south,west,north,east] [name] [tile_m]
+
+With tile_m (e.g. 400), a whole city is split for streaming: DST.json keeps the
+road graph, controls, areas, sea, rails and places; buildings and trees go to
+one small file per tile in a folder named after DST (DST_stem/<ix>_<iz>.json),
+loaded around the car while driving.
 
 (tool/fetch_city.py downloads the Overpass export and calls this for every
 city of the game.)
@@ -27,11 +32,13 @@ BBOX = (-4.807, 11.836, -4.786, 11.863)  # south, west, north, east
 NAME = "Pointe-Noire — Centre-ville"
 LAT0 = LON0 = KX = 0.0
 KZ = 110574.0
+TILE = 0.0  # metres; 0 = everything in one file
+HOME = None  # (lat, lon) where drives start; None = centre of BBOX
 
 
-def configure(bbox, name):
-    global BBOX, NAME, LAT0, LON0, KX
-    BBOX, NAME = bbox, name
+def configure(bbox, name, tile=0.0, home=None):
+    global BBOX, NAME, LAT0, LON0, KX, TILE, HOME
+    BBOX, NAME, TILE, HOME = bbox, name, tile, home
     LAT0 = (BBOX[0] + BBOX[2]) / 2
     LON0 = (BBOX[1] + BBOX[3]) / 2
     KX = 111320.0 * math.cos(math.radians(LAT0))
@@ -80,6 +87,144 @@ def ccw(pts):
         x2, z2 = pts[(i + 1) % len(pts)]
         a += x1 * z2 - x2 * z1
     return pts if a > 0 else pts[::-1]
+
+
+def infill(buildings, edges, areas, sea, rails, area):
+    """OpenStreetMap misses many houses in African cities: whole blocks of
+    Pointe-Noire have streets but no buildings. Fill the empty street fronts
+    of the built-up parts with houses facing the street (1-2 storeys, taller
+    and shops on the main roads), the way the real blocks are lined."""
+    from shapely.strtree import STRtree
+    from shapely import affinity
+
+    def ring_poly(flat):
+        return Polygon([(flat[i] / 10, flat[i + 1] / 10) for i in range(0, len(flat), 2)])
+
+    osm = [ring_poly(b[2]) for b in buildings]
+    centres = STRtree([p.centroid for p in osm]) if osm else None
+    blocked = [p.buffer(1.2) for p in osm]
+    for e in edges:
+        if len(e["p"]) > 1:
+            blocked.append(LineString(e["p"]).buffer(e["w"] / 2 + 1.8, cap_style=2))
+    for a in areas:
+        if a[0] in ("park", "pitch", "water", "pool", "sand", "port", "lot", "grass"):
+            p = ring_poly(a[1])
+            if p.is_valid:
+                blocked.append(p)
+    if sea:
+        blocked.append(ring_poly(sea[0]).buffer(25))
+    for r in rails:
+        pts = [(r[i] / 10, r[i + 1] / 10) for i in range(0, len(r), 2)]
+        if len(pts) > 1:
+            blocked.append(LineString(pts).buffer(7))
+    tree = STRtree(blocked)
+    added = []
+    grid = defaultdict(list)
+
+    def free(poly):
+        for i in tree.query(poly, predicate="intersects"):
+            return False
+        cx, cz = int(poly.centroid.x // 40), int(poly.centroid.y // 40)
+        for gx in (cx - 1, cx, cx + 1):
+            for gz in (cz - 1, cz, cz + 1):
+                for q in grid[(gx, gz)]:
+                    if q.intersects(poly):
+                        return False
+        return True
+
+    rnd = random.Random(7)
+    inner = area.buffer(-5)
+    for e in edges:
+        if e["c"] in ("motorway", "trunk", "service", "track", "footway", "path") or len(e["p"]) < 2:
+            continue
+        line = LineString(e["p"])
+        if line.length < 16:
+            continue
+        main = e["rank"] >= 3
+        for side in (1, -1):
+            s = 4.0
+            while s < line.length - 4:
+                wf = rnd.uniform(8, 13) if not main else rnd.uniform(10, 18)
+                depth = rnd.uniform(9, 15) if not main else rnd.uniform(12, 20)
+                p = line.interpolate(s + wf / 2)
+                q = line.interpolate(min(line.length, s + wf / 2 + 1))
+                dx, dz = q.x - p.x, q.y - p.y
+                n = math.hypot(dx, dz) or 1
+                dx, dz = dx / n, dz / n
+                nx, nz = -dz * side, dx * side
+                off = e["w"] / 2 + 2.6 + depth / 2
+                cx, cz = p.x + nx * off, p.y + nz * off
+                s += wf + rnd.uniform(0.6, 3.5)
+                if centres is None:
+                    continue
+                c = Point(cx, cz)
+                near = osm[centres.nearest(c)].centroid
+                if near.distance(c) > 140 or not inner.contains(c):
+                    continue  # bush or outside the town
+                ang = math.atan2(dz, dx)
+                # Front row on the street, then a second row behind it (the
+                # yards of the parcelles are built up too).
+                for row in (0, 1):
+                    if row == 1:
+                        depth2 = rnd.uniform(8, 13)
+                        off2 = off + depth / 2 + rnd.uniform(2.0, 4.0) + depth2 / 2
+                        cx2, cz2 = p.x + nx * off2, p.y + nz * off2
+                        w2, d2 = wf * rnd.uniform(0.7, 1.0), depth2
+                    else:
+                        cx2, cz2, w2, d2 = cx, cz, wf, depth
+                    rect = affinity.rotate(box(-w2 / 2, -d2 / 2, w2 / 2, d2 / 2), ang, use_radians=True)
+                    rect = affinity.translate(rect, cx2, cz2)
+                    if not free(rect):
+                        if row == 0:
+                            break
+                        continue
+                    added.append(rect)
+                    grid[(int(cx2 // 40), int(cz2 // 40))].append(rect)
+                    if main and row == 0:
+                        levels, style = rnd.choice([(2, 3), (3, 3), (2, 2), (4, 2), (1, 3)])
+                    else:
+                        levels, style = rnd.choice([(1, 1), (1, 1), (1, 1), (2, 1), (2, 2)])
+                    h = levels * 3.1 + rnd.uniform(0.2, 0.9)
+                    ring, tri = triangulate(Polygon(ccw(list(rect.exterior.coords)[:-1])))
+                    if tri:
+                        buildings.append([dm(h), style, [c2 for pt in ring for c2 in (dm(pt[0]), dm(pt[1]))], tri])
+    print(f"infill: {len(added)} houses added on empty street fronts")
+
+
+def sea_from_coast(coast, world):
+    """The sea inside [world]: the box is cut along every coastline piece and
+    each face is water when it lies on the right of the nearest coastline
+    (OSM draws coastlines with the land on the left). Keeps the biggest body
+    of water (bays and the open sea are one), as [ring, triangles]."""
+    from shapely.ops import nearest_points, polygonize
+
+    lines = [ln.intersection(world) for ln in coast]
+    lines = [g for ln in lines for g in getattr(ln, "geoms", [ln]) if g.geom_type == "LineString" and g.length > 1]
+    if not lines:
+        return []
+    faces = list(polygonize(unary_union([world.exterior] + lines)))
+    water = []
+    for f in faces:
+        if f.area < 400:
+            continue
+        p = f.representative_point()
+        ln = min(lines, key=lambda g: g.distance(p))
+        q = nearest_points(ln, p)[0]
+        d = ln.project(q)
+        a = ln.interpolate(max(0.0, d - 1))
+        b = ln.interpolate(min(ln.length, d + 1))
+        dx, dz = b.x - a.x, b.y - a.y
+        cross = dx * (p.y - q.y) - dz * (p.x - q.x)
+        if cross < 0:  # right of the coastline: water
+            water.append(f)
+    if not water:
+        return []
+    merged = unary_union(water)
+    part = max(getattr(merged, "geoms", [merged]), key=lambda g: g.area).simplify(1.0)
+    ring, tri = triangulate(Polygon(ccw(list(part.exterior.coords)[:-1])))
+    if not tri:
+        return []
+    return [[c for p in ring for c in (dm(p[0]), dm(p[1]))], tri]
 
 
 def main(src, dst):
@@ -248,8 +393,9 @@ def main(src, dst):
         if len(major) >= 3 and len(road_names) >= 2 and sorted(ranks)[-2] >= 3:
             candidates.append((sum(sorted(ranks)[-3:]), n))
     candidates.sort(reverse=True)
+    max_lights = max(18, int(area.area / 1e6 * 2.5))  # ~18 for a 7 km2 centre
     for _, n in candidates:
-        if len(lights) >= 18:
+        if len(lights) >= max_lights:
             break
         if all(math.dist(pos[n], pos[m]) > 140 for m in lights):
             lights[n] = "sim"
@@ -337,6 +483,7 @@ def main(src, dst):
         "swimming_pool": "pool", "industrial": "lot", "railway": "lot",
         "military": "lot", "construction": "sand", "commercial": "lot",
         "riverbank": "water", "wood": "park", "scrub": "grass",
+        "port": "port", "harbour": "port",
     }
     coast = []
     rails = []
@@ -374,6 +521,8 @@ def main(src, dst):
     sea = []
     world = area.buffer(1500, join_style=2)
     if coast:
+        sea = sea_from_coast(coast, world)
+    if coast and not sea:
         merged = linemerge(unary_union(coast))
         line = merged if merged.geom_type == "LineString" else max(merged.geoms, key=lambda g: g.length)
         # Extend the line ends so it crosses the whole world box.
@@ -426,6 +575,40 @@ def main(src, dst):
             x, z = proj(e["lat"], e["lon"])
             pois.append(["Gare de " + t["name"], "station", dm(x), dm(z)])
 
+    infill(buildings, edges, areas, sea, rails, area)
+
+    import os
+
+    if HOME:
+        hx, hz = proj(*HOME)
+    else:
+        hx, hz = (minx + maxx) / 2, (minz + maxz) / 2
+    tiles_meta = None
+    if TILE > 0:
+        stem = os.path.splitext(os.path.basename(dst))[0]
+        tdir = os.path.join(os.path.dirname(os.path.abspath(dst)), stem)
+        os.makedirs(tdir, exist_ok=True)
+        for old in os.listdir(tdir):
+            if old.endswith(".json"):
+                os.remove(os.path.join(tdir, old))
+        per = defaultdict(lambda: {"b": [], "t": []})
+
+        def tkey(x_dm, z_dm):
+            return f"{math.floor(x_dm / 10 / TILE)}_{math.floor(z_dm / 10 / TILE)}"
+
+        for b in buildings:
+            fl = b[2]
+            cx = sum(fl[0::2]) / (len(fl) // 2)
+            cz = sum(fl[1::2]) / (len(fl) // 2)
+            per[tkey(cx, cz)]["b"].append(b)
+        for i in range(0, len(trees), 2):
+            per[tkey(trees[i], trees[i + 1])]["t"] += [trees[i], trees[i + 1]]
+        for k, v in per.items():
+            with open(os.path.join(tdir, k + ".json"), "w", encoding="utf8") as f:
+                json.dump(v, f, separators=(",", ":"))
+        tiles_meta = {"size": dm(TILE), "dir": f"assets/city/{stem}/", "keys": sorted(per)}
+        print(f"tiles {len(per)} of {TILE:.0f} m in {tdir}")
+
     out = {
         "name": NAME,
         "attribution": "© OpenStreetMap contributors (ODbL)",
@@ -442,13 +625,16 @@ def main(src, dst):
         "lightSource": [lights[n] for n in sorted(lights)],
         "stops": stops,
         "yields": yields,
-        "buildings": buildings,
+        "buildings": [] if tiles_meta else buildings,
         "areas": areas,
         "sea": sea,
         "rails": rails,
-        "trees": trees,
+        "trees": [] if tiles_meta else trees,
         "pois": pois,
+        "home": [dm(hx), dm(hz)],
     }
+    if tiles_meta:
+        out["tiles"] = tiles_meta
     with open(dst, "w", encoding="utf8") as f:
         json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
     print(
@@ -462,5 +648,9 @@ def main(src, dst):
 
 if __name__ == "__main__":
     if len(sys.argv) > 3:
-        configure(tuple(float(v) for v in sys.argv[3].split(",")), sys.argv[4] if len(sys.argv) > 4 else NAME)
+        configure(
+            tuple(float(v) for v in sys.argv[3].split(",")),
+            sys.argv[4] if len(sys.argv) > 4 else NAME,
+            float(sys.argv[5]) if len(sys.argv) > 5 else 0.0,
+        )
     main(sys.argv[1], sys.argv[2])

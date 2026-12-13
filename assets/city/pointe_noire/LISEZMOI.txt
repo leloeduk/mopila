@@ -1,0 +1,2 @@
+Tuiles de Pointe-Noire (bâtiments et arbres, une par carré de 400 m).
+Générées par : python tool/fetch_city.py pointe_noire

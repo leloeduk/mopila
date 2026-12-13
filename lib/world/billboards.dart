@@ -9,13 +9,80 @@ import 'package:vector_math/vector_math.dart' as vm;
 import '../app_state.dart';
 import '../drive/city_map.dart';
 import '../drive/city_world.dart';
+import '../services/ads.dart';
 
 /// What a roadside billboard shows. Sponsors replace entries of [adSlots]
 /// (later from the server); road-safety messages fill the rest.
 class Billboard {
-  const Billboard(this.title, this.line, this.bg, this.fg, {this.accent = const Color(0xFFFFD600)});
+  const Billboard(this.title, this.line, this.bg, this.fg, {this.accent = const Color(0xFFFFD600), this.contact, this.picture});
   final L title, line;
   final Color bg, fg, accent;
+
+  /// Player ads: phone / WhatsApp shown in a band, and an optional picture
+  /// (JPEG bytes) filling the board.
+  final String? contact;
+  final Uint8List? picture;
+
+  /// A player's ad as a board.
+  factory Billboard.of(UserAd ad) => Billboard(
+    L(ad.title, ad.title),
+    L(ad.line, ad.line),
+    Color(ad.bg),
+    Color(ad.fg),
+    accent: const Color(0xFFFFD600),
+    contact: ad.contact,
+    picture: ad.image,
+  );
+}
+
+/// Draws [b] on a [size] canvas (512 x 256 in the game). Shared by the 3D
+/// boards and the preview of the ad form, so a player sees exactly what the
+/// city will show. [pic] is [b.picture] already decoded.
+void paintBoard(Canvas c, Size size, Billboard b, ui.Image? pic, Lang lang) {
+  final w = size.width, h = size.height, k = w / 512;
+  void text(String s, double fs, double y, Color color, FontWeight wt, {double left = 20, bool center = true, int lines = 2}) {
+    if (s.isEmpty) return;
+    final tp = TextPainter(
+      text: TextSpan(
+        text: s,
+        style: TextStyle(
+          color: color,
+          fontSize: fs * k,
+          fontWeight: wt,
+          height: 1.05,
+          shadows: pic != null ? const [Shadow(blurRadius: 6, color: Color(0xCC000000))] : null,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      textAlign: center ? TextAlign.center : TextAlign.left,
+      maxLines: lines,
+      ellipsis: '…',
+    )..layout(maxWidth: w - 2 * left * k);
+    tp.paint(c, Offset(center ? (w - tp.width) / 2 : left * k, y * k));
+  }
+
+  final contact = b.contact;
+  final band = contact == null || contact.isEmpty ? 26.0 : 52.0;
+  if (pic != null) {
+    paintImage(canvas: c, rect: Rect.fromLTWH(0, 0, w, h), image: pic, fit: BoxFit.cover, filterQuality: FilterQuality.medium);
+    // Dark gradient under the text.
+    c.drawRect(
+      Rect.fromLTWH(0, h * 0.35, w, h * 0.65),
+      Paint()
+        ..shader = ui.Gradient.linear(Offset(0, h * 0.35), Offset(0, h), [const Color(0x00000000), const Color(0xC0000000)]),
+    );
+    text(b.title.t(lang), 46, 256 - band - 98, const Color(0xFFFFFFFF), FontWeight.w900, center: false, lines: 1);
+    text(b.line.t(lang), 24, 256 - band - 44, const Color(0xFFFFFFFF), FontWeight.w600, center: false, lines: 1);
+  } else {
+    c.drawRect(Rect.fromLTWH(0, 0, w, h), Paint()..color = b.bg);
+    text(b.title.t(lang), contact == null ? 64 : 54, contact == null ? 40 : 22, b.fg, FontWeight.w900);
+    text(b.line.t(lang), contact == null ? 34 : 28, contact == null ? 130 : 108, b.fg, FontWeight.w600);
+  }
+  c.drawRect(Rect.fromLTWH(0, h - band * k, w, band * k), Paint()..color = b.accent);
+  if (contact != null && contact.isNotEmpty) {
+    final dark = b.accent.computeLuminance() > 0.5;
+    text('☎  $contact', 32, 256 - band + 7, dark ? const Color(0xFF14120A) : const Color(0xFFFFFFFF), FontWeight.w900, lines: 1);
+  }
 }
 
 /// Sponsor slots. Empty slots show the "your ad here" board.
@@ -32,81 +99,171 @@ const _safety = <Billboard>[
   Billboard(L('PIÉTONS', 'PEDESTRIANS'), L('cédez-leur le passage', 'give them way'), Color(0xFF00897B), Color(0xFFFFFFFF)),
 ];
 
-const _yourAd = Billboard(L('VOTRE PUB ICI', 'YOUR AD HERE'), L('Mopila · partenaires sécurité routière', 'Mopila · road safety partners'),
+const _yourAd = Billboard(L('VOTRE PUB ICI', 'YOUR AD HERE'), L('Créez-la dans Mopila › Ma publicité', 'Make it in Mopila › My ad'),
     Color(0xFFFFD600), Color(0xFF14120A), accent: Color(0xFF1155B5));
 
-/// Puts billboards along the big roads of [map].
-Future<Node> buildBillboards(CityMap map, DriveMaterials m, {int count = 8}) async {
+/// Fictional brands filling the city (no real company is shown).
+const _brands = <Billboard>[
+  Billboard(L('KONGO COLA', 'KONGO COLA'), L('la fraîcheur du pays', 'the taste of home'), Color(0xFFC62828), Color(0xFFFFFFFF)),
+  Billboard(L('MBONGUI TÉLÉCOM', 'MBONGUI TELECOM'), L('4G partout, appels illimités', '4G everywhere, unlimited calls'), Color(0xFF0D47A1), Color(0xFFFFFFFF)),
+  Billboard(L('MOBILE CASH', 'MOBILE CASH'), L('envoie de l\'argent en 10 secondes', 'send money in 10 seconds'), Color(0xFFFFB300), Color(0xFF1A1200)),
+  Billboard(L('CIMENT BÂTIR', 'BATIR CEMENT'), L('solide comme le Mayombe', 'solid as the Mayombe'), Color(0xFF455A64), Color(0xFFFFFFFF)),
+  Billboard(L('BRASSERIE DU CONGO', 'CONGO BREWERY'), L('à consommer avec modération', 'drink responsibly'), Color(0xFF1B5E20), Color(0xFFFFEB3B)),
+  Billboard(L('EAU SOURCE PURE', 'PURE SPRING WATER'), L('bois sain, vis bien', 'drink well, live well'), Color(0xFF0288D1), Color(0xFFFFFFFF)),
+  Billboard(L('SUPER MARCHÉ ESPOIR', 'ESPOIR SUPERMARKET'), L('les petits prix tous les jours', 'low prices every day'), Color(0xFFE65100), Color(0xFFFFFFFF)),
+  Billboard(L('BANQUE DU FLEUVE', 'RIVER BANK'), L('ouvrez un compte en 5 minutes', 'open an account in 5 minutes'), Color(0xFF004D40), Color(0xFFFFD600)),
+  Billboard(L('AUTO-ÉCOLE MOPILA', 'MOPILA DRIVING SCHOOL'), L('ton permis, pas à pas', 'your licence, step by step'), Color(0xFF00A651), Color(0xFFFFFFFF),
+      accent: Color(0xFFE5362F)),
+  Billboard(L('PHARMACIE DU CENTRE', 'CENTRAL PHARMACY'), L('ouvert 24h/24', 'open 24/7'), Color(0xFF2E7D32), Color(0xFFFFFFFF)),
+  Billboard(L('RADIO TAMTAM', 'TAMTAM RADIO'), L('la musique d\'ici, 24h/24', 'local music, 24/7'), Color(0xFF6A1B9A), Color(0xFFFFFFFF)),
+  Billboard(L('MOTO PLUS', 'MOTO PLUS'), L('casque offert à l\'achat', 'free helmet with purchase'), Color(0xFF212121), Color(0xFFFFC107)),
+  Billboard(L('HÔTEL OCÉAN', 'OCEAN HOTEL'), L('face à la mer', 'on the seafront'), Color(0xFF01579B), Color(0xFFFFFFFF)),
+  Billboard(L('RIZ DOUCEUR', 'RIZ DOUCEUR'), L('le goût de la maison', 'the taste of home'), Color(0xFFF9A825), Color(0xFF3E2723)),
+  Billboard(L('ÉNERGIE SOLAIRE', 'SOLAR ENERGY'), L('de la lumière sans coupure', 'light without outages'), Color(0xFFFFD600), Color(0xFF1A1200), accent: Color(0xFF00A651)),
+  Billboard(L('FOOTBALL', 'FOOTBALL'), L('les Diables Rouges, tous derrière !', 'back the Red Devils!'), Color(0xFFD32F2F), Color(0xFFFFEB3B)),
+];
+
+/// Where a board stands: the shape decides size, height and how many there are.
+enum _Kind { board, giant, pole }
+
+/// Puts ads and road-safety messages along the roads of [map] (within
+/// [radius] m of [near] when given: on a whole city, around where the drive
+/// starts): classic billboards, giant LED screens and small pole panels.
+/// Players' [ads] take one board in three.
+Future<Node> buildBillboards(
+  CityMap map,
+  DriveMaterials m, {
+  int count = 0,
+  vm.Vector2? near,
+  double radius = 1500,
+  List<UserAd> ads = const [],
+}) async {
   final root = Node(name: 'billboards');
-  final roads = map.edges.where((e) => e.rank >= 3 && e.length > 90 && !e.roundabout).toList();
-  if (roads.isEmpty) return root;
+  final all = map.edges
+      .where((e) => e.rank >= 2 && e.length > 40 && !e.roundabout && e.drivable)
+      .where((e) => near == null || (e.at(e.length / 2) - near).length < radius)
+      .toList();
+  if (all.isEmpty) return root;
   final rng = math.Random(17);
-  roads.shuffle(rng);
-  final boards = <Billboard>[...adSlots, ..._safety];
-  final mats = <PhysicallyBasedMaterial>[];
-  for (var i = 0; i < math.min(count, boards.length + 2); i++) {
-    final b = i < boards.length ? boards[i] : _yourAd;
-    mats.add(await _material(i == 2 || i == 6 ? _yourAd : b));
+  final big = all.where((e) => e.rank >= 3 && e.length > 90).toList()..shuffle(rng);
+  final mid = List.of(all)..shuffle(rng);
+  final lite = !AppState.instance.highQuality;
+  final boards = <Billboard>[...adSlots, ..._safety, ..._brands, _yourAd];
+  final players = [for (final a in ads) Billboard.of(a)];
+  // One texture per message, shared by every panel showing it.
+  final mats = <int, PhysicallyBasedMaterial>{};
+  final playerMats = <int, PhysicallyBasedMaterial>{};
+  Future<PhysicallyBasedMaterial> matFor(int i) async {
+    if (players.isNotEmpty && i % 3 == 0) {
+      final j = (i ~/ 3) % players.length;
+      return playerMats[j] ??= await _material(players[j]);
+    }
+    final j = i - (players.isEmpty ? 0 : i ~/ 3 + 1);
+    return mats[j % boards.length] ??= await _material(boards[j % boards.length]);
   }
-  final placed = <vm.Vector2>[];
+
   final face = signQuad(1);
   final post = CylinderGeometry(bottomRadius: 0.12, topRadius: 0.12, height: 1, radialSegments: 8);
   final frame = CuboidGeometry(vm.Vector3(6.4, 3.4, 0.25));
-  var k = 0;
-  for (final e in roads) {
-    if (k >= mats.length) break;
-    final s = e.length * (0.3 + rng.nextDouble() * 0.4);
-    final c = e.at(s);
-    if (placed.any((p) => (p - c).length < 220)) continue;
-    final d = e.dirAt(s);
-    final side = rng.nextBool() ? 1.0 : -1.0;
-    final right = vm.Vector2(d.y, -d.x) * side;
-    final at = c + right * (e.width / 2 + 5);
-    // Keep clear of buildings.
-    if (map.buildingsNear(at).any((b) => at.x > b.min.x - 3 && at.x < b.max.x + 3 && at.y > b.min.y - 3 && at.y < b.max.y + 3)) {
-      continue;
+  final giantFrame = CuboidGeometry(vm.Vector3(12.8, 6.6, 0.5));
+  final smallFrame = CuboidGeometry(vm.Vector3(3.4, 1.8, 0.15));
+  final placed = <vm.Vector2>[];
+  var msg = 0;
+
+  Future<void> place(List<Edge> roads, _Kind kind, int want, double gap) async {
+    var n = 0;
+    for (final e in roads) {
+      if (n >= want) break;
+      // Away from the junctions, where they would hide the signs.
+      if (e.length < 70) continue;
+      final s = 30 + (e.length - 60) * rng.nextDouble();
+      final c = e.at(s);
+      if (placed.any((p) => (p - c).length < gap)) continue;
+      final d = e.dirAt(s);
+      final side = rng.nextBool() ? 1.0 : -1.0;
+      final right = vm.Vector2(d.y, -d.x) * side;
+      // Behind the pavement, never over it.
+      final off = switch (kind) { _Kind.giant => 11.0, _Kind.board => 7.5, _Kind.pole => 5.0 };
+      final at = c + right * (e.width / 2 + off);
+      final clear = switch (kind) { _Kind.giant => 8.0, _Kind.board => 3.0, _Kind.pole => 1.5 };
+      final half = switch (kind) { _Kind.giant => 7.0, _Kind.board => 3.5, _Kind.pole => 1.8 };
+      // Not on another street (a cross street, the other carriageway).
+      final road = map.nearestEdge(at, radius: 30);
+      if (road != null && road.dist < road.edge.width / 2 + half + 1.5) continue;
+      if (map.buildingsNear(at).any((b) => at.x > b.min.x - clear && at.x < b.max.x + clear && at.y > b.min.y - clear && at.y < b.max.y + clear)) {
+        continue;
+      }
+      placed.add(c);
+      final mat = await matFor(msg++);
+      final look = (-d * side + (-right) * 0.6).normalized();
+      final node = Node()
+        ..position = vm.Vector3(at.x, 0, at.y)
+        ..rotation = facing(look);
+      switch (kind) {
+        case _Kind.board:
+          for (final x in [-2.2, 2.2]) {
+            node.add(Node(mesh: Mesh(post, m.pole))
+              ..position = vm.Vector3(x, 2.5, -0.2)
+              ..scale = vm.Vector3(1, 5, 1));
+          }
+          node
+            ..add(Node(mesh: Mesh(frame, m.darkBox))..position = vm.Vector3(0, 5.6, -0.15))
+            ..add(Node(mesh: Mesh(face, mat))
+              ..position = vm.Vector3(0, 5.6, 0)
+              ..scale = vm.Vector3(6, 3, 1));
+        case _Kind.giant:
+          // Giant LED screen on two tall legs, lit up (the texture is emissive).
+          for (final x in [-4.5, 4.5]) {
+            node.add(Node(mesh: Mesh(post, m.pole))
+              ..position = vm.Vector3(x, 4.5, -0.4)
+              ..scale = vm.Vector3(2.2, 9, 2.2));
+          }
+          node
+            ..add(Node(mesh: Mesh(giantFrame, m.darkBox))..position = vm.Vector3(0, 10.5, -0.3))
+            ..add(Node(mesh: Mesh(face, mat))
+              ..position = vm.Vector3(0, 10.5, 0)
+              ..scale = vm.Vector3(12, 6, 1));
+        case _Kind.pole:
+          node
+            ..add(Node(mesh: Mesh(post, m.pole))
+              ..position = vm.Vector3(0, 1.8, -0.2)
+              ..scale = vm.Vector3(0.8, 3.6, 0.8))
+            ..add(Node(mesh: Mesh(smallFrame, m.darkBox))..position = vm.Vector3(0, 4.3, -0.12))
+            ..add(Node(mesh: Mesh(face, mat))
+              ..position = vm.Vector3(0, 4.3, 0)
+              ..scale = vm.Vector3(3.2, 1.6, 1));
+      }
+      root.add(node);
+      n++;
     }
-    placed.add(c);
-    // Face the oncoming traffic on this side, slightly angled to the road.
-    final look = (-d * side + (-right) * 0.6).normalized();
-    final node = Node()
-      ..position = vm.Vector3(at.x, 0, at.y)
-      ..rotation = facing(look);
-    for (final x in [-2.2, 2.2]) {
-      node.add(Node(mesh: Mesh(post, m.pole))
-        ..position = vm.Vector3(x, 2.5, -0.2)
-        ..scale = vm.Vector3(1, 5, 1));
-    }
-    node
-      ..add(Node(mesh: Mesh(frame, m.darkBox))..position = vm.Vector3(0, 5.6, -0.15))
-      ..add(Node(mesh: Mesh(face, mats[k]))
-        ..position = vm.Vector3(0, 5.6, 0)
-        ..scale = vm.Vector3(6, 3, 1));
-    root.add(node);
-    k++;
   }
+
+  // Boards everywhere along the avenues, poles on the smaller streets.
+  final k = count > 0 ? count : (lite ? 10 : 18);
+  await place(big, _Kind.giant, lite ? 2 : 4, 400);
+  await place(big, _Kind.board, k, 160);
+  await place(mid, _Kind.pole, lite ? 10 : 18, 90);
   return root;
+}
+
+/// Decodes a board picture (null when there is none or it is broken).
+Future<ui.Image?> decodePicture(Uint8List? bytes) async {
+  if (bytes == null) return null;
+  try {
+    final codec = await ui.instantiateImageCodec(bytes);
+    return (await codec.getNextFrame()).image;
+  } catch (_) {
+    return null;
+  }
 }
 
 Future<PhysicallyBasedMaterial> _material(Billboard b) async {
   const w = 512, h = 256;
   final rec = ui.PictureRecorder();
   final c = Canvas(rec);
-  c.drawRect(const Rect.fromLTWH(0, 0, w + 0.0, h + 0.0), Paint()..color = b.bg);
-  c.drawRect(const Rect.fromLTWH(0, h - 26.0, w + 0.0, 26), Paint()..color = b.accent);
-  final lang = AppState.instance.lang;
-  void text(String s, double size, double y, Color color, FontWeight wt) {
-    final tp = TextPainter(
-      text: TextSpan(text: s, style: TextStyle(color: color, fontSize: size, fontWeight: wt)),
-      textDirection: TextDirection.ltr,
-      textAlign: TextAlign.center,
-      maxLines: 2,
-    )..layout(maxWidth: w - 40);
-    tp.paint(c, Offset((w - tp.width) / 2, y));
-  }
-
-  text(b.title.t(lang), 64, 40, b.fg, FontWeight.w900);
-  text(b.line.t(lang), 34, 130, b.fg, FontWeight.w600);
+  final pic = await decodePicture(b.picture);
+  paintBoard(c, const Size(w + 0.0, h + 0.0), b, pic, AppState.instance.lang);
+  pic?.dispose();
   final img = await rec.endRecording().toImage(w, h);
   final data = await img.toByteData(format: ui.ImageByteFormat.rawStraightRgba);
   img.dispose();

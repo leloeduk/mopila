@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
+
 import '../app_state.dart';
 import '../world/regions.dart';
 
@@ -109,21 +111,278 @@ class LangSwitch extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: app,
-    builder: (context, _) => SegmentedButton<Lang>(
-      showSelectedIcon: false,
-      segments: const [
-        ButtonSegment(value: Lang.fr, label: Text('FR')),
-        ButtonSegment(value: Lang.en, label: Text('EN')),
-      ],
-      selected: {app.lang},
-      onSelectionChanged: (s) => app.setLang(s.first),
+    builder: (context, _) => GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => app.setLang(app.lang == Lang.fr ? Lang.en : Lang.fr),
+      child: Container(
+        constraints: const BoxConstraints(minWidth: 48, minHeight: 40),
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          color: Duo.card,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: Duo.line, width: 2),
+        ),
+        child: Text(app.lang == Lang.fr ? 'FR' : 'EN', style: const TextStyle(fontWeight: FontWeight.w900)),
+      ),
     ),
+  );
+}
+
+/// Mopila palette: night-blue surfaces and the colours of the Congo flag.
+abstract final class Duo {
+  static const bg = Color(0xFF0A1424);
+  static const card = Color(0xFF14233B);
+  static const line = Color(0xFF2A3F5F);
+  static const green = Color(0xFF00A651);
+  static const blue = Color(0xFF2F7DE1);
+  static const yellow = Color(0xFFFBDE4A);
+  static const red = Color(0xFFE5362F);
+  static const purple = Color(0xFF9B7BF2);
+  static const orange = Color(0xFFF08A24);
+  static const sub = Color(0xFFA9B7CC);
+
+  /// Darker edge colour for the 3D "chunky" look.
+  static Color edge(Color c) {
+    final h = HSLColor.fromColor(c);
+    return h.withLightness((h.lightness - .14).clamp(0, 1)).toColor();
+  }
+}
+
+/// Big rounded button with a solid bottom edge that sinks when pressed.
+class ChunkyButton extends StatefulWidget {
+  const ChunkyButton({
+    super.key,
+    required this.child,
+    required this.onTap,
+    this.color = Duo.green,
+    this.foreground = Colors.white,
+    this.height = 54,
+    this.radius = 16,
+    this.outlined = false,
+  });
+  final Widget child;
+  final VoidCallback? onTap;
+  final Color color, foreground;
+  final double height, radius;
+
+  /// Dark surface with a grey edge (secondary action).
+  final bool outlined;
+
+  @override
+  State<ChunkyButton> createState() => _ChunkyButtonState();
+}
+
+class _ChunkyButtonState extends State<ChunkyButton> {
+  bool _down = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final on = widget.onTap != null;
+    final face = !on ? Duo.line : (widget.outlined ? Duo.card : widget.color);
+    final edge = !on ? Duo.edge(Duo.line) : (widget.outlined ? Duo.line : Duo.edge(widget.color));
+    final fg = !on ? Duo.sub : (widget.outlined ? widget.color : widget.foreground);
+    return Semantics(
+      button: true,
+      enabled: on,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: on ? (_) => setState(() => _down = true) : null,
+        onTapCancel: () => setState(() => _down = false),
+        onTapUp: on
+            ? (_) {
+                setState(() => _down = false);
+                HapticFeedback.selectionClick();
+                widget.onTap!();
+              }
+            : null,
+        child: SizedBox(
+          height: widget.height + 4,
+          child: AnimatedPadding(
+            duration: const Duration(milliseconds: 60),
+            padding: EdgeInsets.only(top: _down ? 4 : 0),
+            child: Container(
+              height: widget.height,
+              alignment: Alignment.center,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              decoration: BoxDecoration(
+                color: face,
+                borderRadius: BorderRadius.circular(widget.radius),
+                border: widget.outlined ? Border.all(color: edge, width: 2) : null,
+                boxShadow: _down ? null : [BoxShadow(color: edge, offset: const Offset(0, 4))],
+              ),
+              child: DefaultTextStyle.merge(
+                style: TextStyle(color: fg, fontSize: 16, fontWeight: FontWeight.w900, letterSpacing: .8),
+                child: IconTheme(data: IconThemeData(color: fg), child: widget.child),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Rounded card with a thick border and a solid bottom edge.
+class ChunkyCard extends StatelessWidget {
+  const ChunkyCard({super.key, required this.child, this.onTap, this.color = Duo.card, this.border = Duo.line, this.padding = const EdgeInsets.all(14)});
+  final Widget child;
+  final VoidCallback? onTap;
+  final Color color, border;
+  final EdgeInsets padding;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    decoration: BoxDecoration(
+      color: color,
+      borderRadius: BorderRadius.circular(18),
+      border: Border(
+        top: BorderSide(color: border, width: 2),
+        left: BorderSide(color: border, width: 2),
+        right: BorderSide(color: border, width: 2),
+        bottom: BorderSide(color: border, width: 5),
+      ),
+    ),
+    child: Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: onTap == null
+            ? null
+            : () {
+                HapticFeedback.selectionClick();
+                onTap!();
+              },
+        child: Padding(padding: padding, child: child),
+      ),
+    ),
+  );
+}
+
+/// Mopi, the mascot: a cheerful little car. Bobs gently.
+class Mascot extends StatefulWidget {
+  const Mascot({super.key, this.size = 96, this.cheer = false});
+  final double size;
+
+  /// Raised eyebrows / bigger smile (success).
+  final bool cheer;
+
+  @override
+  State<Mascot> createState() => _MascotState();
+}
+
+class _MascotState extends State<Mascot> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1400))
+    ..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => RepaintBoundary(
+    child: AnimatedBuilder(
+      animation: _c,
+      builder: (_, _) => Transform.translate(
+        offset: Offset(0, -4 * Curves.easeInOut.transform(_c.value)),
+        child: SizedBox(
+          width: widget.size,
+          height: widget.size * .8,
+          child: CustomPaint(painter: _MopiPainter(widget.cheer)),
+        ),
+      ),
+    ),
+  );
+}
+
+class _MopiPainter extends CustomPainter {
+  _MopiPainter(this.cheer);
+  final bool cheer;
+
+  @override
+  void paint(Canvas c, Size s) {
+    final w = s.width, h = s.height;
+    Paint p(Color col) => Paint()..color = col;
+    // Wheels.
+    for (final x in [.24, .76]) {
+      c.drawCircle(Offset(w * x, h * .88), h * .13, p(const Color(0xFF1F2B30)));
+      c.drawCircle(Offset(w * x, h * .88), h * .06, p(Duo.sub));
+    }
+    // Body.
+    final body = RRect.fromLTRBR(w * .04, h * .38, w * .96, h * .9, Radius.circular(h * .2));
+    c.drawRRect(body.shift(Offset(0, h * .04)), p(Duo.edge(Duo.green)));
+    c.drawRRect(body, p(Duo.green));
+    // Flag stripes along the flank.
+    c.save();
+    c.clipRRect(body);
+    c.drawRect(Rect.fromLTRB(0, h * .72, w, h * .8), p(Duo.yellow));
+    c.drawRect(Rect.fromLTRB(0, h * .8, w, h), p(Duo.red));
+    c.restore();
+    // Cabin.
+    final cab = RRect.fromLTRBAndCorners(w * .2, h * .04, w * .8, h * .5,
+        topLeft: Radius.circular(h * .24), topRight: Radius.circular(h * .24));
+    c.drawRRect(cab, p(Duo.green));
+    final glass = RRect.fromLTRBAndCorners(w * .26, h * .1, w * .74, h * .5,
+        topLeft: Radius.circular(h * .18), topRight: Radius.circular(h * .18));
+    c.drawRRect(glass, p(Colors.white));
+    // Eyes.
+    for (final x in [.4, .6]) {
+      c.drawCircle(Offset(w * x, h * .27), h * .09, p(const Color(0xFF1F2B30)));
+      c.drawCircle(Offset(w * x + h * .025, h * .245), h * .03, p(Colors.white));
+    }
+    // Smile.
+    final smile = Path()
+      ..moveTo(w * .42, h * .6)
+      ..quadraticBezierTo(w * .5, h * (cheer ? .78 : .7), w * .58, h * .6);
+    c.drawPath(
+      smile,
+      Paint()
+        ..color = Colors.white
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = h * .05
+        ..strokeCap = StrokeCap.round,
+    );
+    // Headlights.
+    c.drawCircle(Offset(w * .16, h * .6), h * .06, p(Duo.yellow));
+    c.drawCircle(Offset(w * .84, h * .6), h * .06, p(Duo.yellow));
+  }
+
+  @override
+  bool shouldRepaint(_MopiPainter old) => old.cheer != cheer;
+}
+
+/// Mascot with a speech bubble.
+class MascotSays extends StatelessWidget {
+  const MascotSays(this.text, {super.key, this.cheer = false});
+  final String text;
+  final bool cheer;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    crossAxisAlignment: CrossAxisAlignment.center,
+    children: [
+      Mascot(size: 92, cheer: cheer),
+      const SizedBox(width: 6),
+      Expanded(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            color: Duo.card,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: Duo.line, width: 2),
+          ),
+          child: Text(text, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, height: 1.3)),
+        ),
+      ),
+    ],
   );
 }
 
 /// A centred panel used for briefings and results.
 class Panel extends StatelessWidget {
-  const Panel({super.key, required this.title, required this.children, this.accent = brandBlue, this.maxWidth = 460});
+  const Panel({super.key, required this.title, required this.children, this.accent = Duo.blue, this.maxWidth = 460});
   final String title;
   final List<Widget> children;
   final Color accent;
@@ -137,44 +396,28 @@ class Panel extends StatelessWidget {
     child: SingleChildScrollView(
       child: Container(
         constraints: BoxConstraints(maxWidth: maxWidth),
-        clipBehavior: Clip.antiAlias,
+        padding: const EdgeInsets.fromLTRB(20, 20, 20, 18),
         decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [Color(0xF5172036), Color(0xF50D1220)],
-          ),
+          color: Duo.card,
           borderRadius: BorderRadius.circular(24),
-          border: Border.all(color: accent.withValues(alpha: 0.55), width: 1.5),
-          boxShadow: [
-            BoxShadow(color: accent.withValues(alpha: .25), blurRadius: 30),
-            const BoxShadow(color: Colors.black54, blurRadius: 24, offset: Offset(0, 12)),
-          ],
+          border: Border(
+            top: BorderSide(color: accent, width: 2),
+            left: BorderSide(color: accent, width: 2),
+            right: BorderSide(color: accent, width: 2),
+            bottom: BorderSide(color: accent, width: 6),
+          ),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Container(
-              height: 5,
-              decoration: BoxDecoration(gradient: LinearGradient(colors: [accent, accent.withValues(alpha: .2)])),
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: accent),
             ),
-            Padding(
-              padding: const EdgeInsets.all(22),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    title,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
-                  ),
-                  const SizedBox(height: 14),
-                  ...children,
-                ],
-              ),
-            ),
+            const SizedBox(height: 14),
+            ...children,
           ],
         ),
       ),
@@ -190,19 +433,18 @@ class WideButton extends StatelessWidget {
   final bool tonal;
 
   @override
-  Widget build(BuildContext context) {
-    final child = Text(label, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700));
-    final style = FilledButton.styleFrom(
-      minimumSize: const Size.fromHeight(52),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-    );
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 5),
-      child: tonal
-          ? FilledButton.tonalIcon(style: style, onPressed: onTap, icon: Icon(icon), label: child)
-          : FilledButton.icon(style: style, onPressed: onTap, icon: Icon(icon), label: child),
-    );
-  }
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 4),
+    child: ChunkyButton(
+      onTap: onTap,
+      outlined: tonal,
+      color: tonal ? Duo.blue : Duo.green,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [Icon(icon, size: 22), const SizedBox(width: 8), Flexible(child: Text(label.toUpperCase(), overflow: TextOverflow.ellipsis))],
+      ),
+    ),
+  );
 }
 
 class Bullet extends StatelessWidget {

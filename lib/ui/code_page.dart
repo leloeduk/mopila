@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../app_state.dart';
+import '../exam/categories.dart';
 import '../exam/question_bank.dart';
 import '../exam/road_signs.dart';
 import 'common.dart';
@@ -11,8 +12,15 @@ import 'common.dart';
 /// The highway-code test: an exam (40 questions, 35 to pass, no feedback
 /// until the end) or practice by topic with the answer explained.
 class CodePage extends StatefulWidget {
-  const CodePage({super.key, this.practice = false, this.topic});
+  const CodePage({super.key, this.practice = false, this.topic, this.category = LicenceCategory.b, this.series});
   final bool practice;
+
+  /// Licence category whose course is used.
+  final LicenceCategory category;
+
+  /// A series of 20 (its index in [LicenceCategory.series]); null for the
+  /// 40-question mock exam.
+  final int? series;
 
   /// Practice: start straight away on this topic (from a course lesson).
   final Topic? topic;
@@ -22,7 +30,10 @@ class CodePage extends StatefulWidget {
 }
 
 class _CodePageState extends State<CodePage> {
-  static const examSize = 40, passMark = 35, secondsPerQuestion = 30;
+  static const examSize = 40, examPass = 35, secondsPerQuestion = 30;
+
+  bool get _isSeries => widget.series != null;
+  int get passMark => _isSeries ? LicenceCategory.seriesPass : examPass;
 
   List<Question> _qs = [];
   final List<int?> _answers = [];
@@ -55,12 +66,18 @@ class _CodePageState extends State<CodePage> {
 
   void _start({Topic? topic}) {
     _topic = topic;
-    var pool = topic == null ? [...questionBank] : questionBank.where((q) => q.topic == topic).toList();
+    final all = widget.category.pool;
+    var pool = topic == null ? [...all] : all.where((q) => q.topic == topic).toList();
     pool.shuffle(_rng);
-    if (!widget.practice) {
+    if (_isSeries) {
+      pool = [...widget.category.series[widget.series!]];
+    } else if (!widget.practice) {
+      // The category's own questions first, then the general ones.
+      final own = [...widget.category.specific]..shuffle(_rng);
+      pool = [...own.take(examSize ~/ 2), ...pool.where((q) => !own.take(examSize ~/ 2).contains(q))];
       // Draw 40, repeating the bank if needed, covering every topic.
       while (pool.length < examSize) {
-        pool = [...pool, ...([...questionBank]..shuffle(_rng))];
+        pool = [...pool, ...([...all]..shuffle(_rng))];
       }
       pool = pool.take(examSize).toList();
     }
@@ -121,8 +138,17 @@ class _CodePageState extends State<CodePage> {
           app.event('code_correct', right);
           app.addXp(right * 4, L('$right bonnes réponses', '$right correct answers'));
         }
-        app.event('code_exam');
-        app.record(Stage.code, success: right >= passMark, score: right, perfect: right == _qs.length);
+        if (_isSeries) {
+          widget.category.record(app, widget.series!, right);
+        } else if (widget.category == LicenceCategory.b) {
+          app.event('code_exam');
+          app.record(Stage.code, success: right >= passMark, score: right, perfect: right == _qs.length);
+        } else {
+          // Mock exams of the other categories: best score kept.
+          final k = 'exam_${widget.category.name}';
+          if (right > app.profile.stat(k)) app.profile.stats[k] = right;
+          app.save();
+        }
       } else {
         app.event('practice_done');
       }
@@ -149,7 +175,11 @@ class _CodePageState extends State<CodePage> {
     listenable: app,
     builder: (context, _) => Scaffold(
       appBar: AppBar(
-        title: Text(widget.practice ? app.tr('Révision du code', 'Code practice') : app.tr('Examen du code', 'Code exam')),
+        title: Text(widget.practice
+            ? app.tr('Révision du code', 'Code practice')
+            : _isSeries
+                ? '${app.tr('Code', 'Code')} ${widget.category.letter} · ${app.tr('Série', 'Series')} ${widget.series! + 1}'
+                : '${app.tr('Examen du code', 'Code exam')} ${widget.category.letter}'),
         actions: const [Padding(padding: EdgeInsets.only(right: 8), child: LangSwitch())],
       ),
       body: SafeArea(
@@ -167,14 +197,18 @@ class _CodePageState extends State<CodePage> {
     padding: const EdgeInsets.all(16),
     children: [
       if (!widget.practice) ...[
-        Text(app.tr('Examen blanc', 'Mock exam'), style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+        Text(_isSeries ? '${app.tr('Série', 'Series')} ${widget.series! + 1} · ${app.tr('permis', 'licence')} ${widget.category.letter}' : app.tr('Examen blanc', 'Mock exam'),
+            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
         const SizedBox(height: 8),
-        Bullet(app.tr('$examSize questions tirées au hasard, tous thèmes confondus.', '$examSize random questions from every topic.')),
+        if (_isSeries)
+          Bullet(app.tr('${LicenceCategory.seriesSize} questions, toujours les mêmes pour cette série.', '${LicenceCategory.seriesSize} questions, always the same for this series.'))
+        else
+          Bullet(app.tr('$examSize questions tirées au hasard, tous thèmes confondus.', '$examSize random questions from every topic.')),
         Bullet(app.tr('$secondsPerQuestion secondes par question.', '$secondsPerQuestion seconds per question.')),
         Bullet(app.tr('Réussite à partir de $passMark bonnes réponses.', 'Pass with at least $passMark correct answers.')),
         Bullet(app.tr('La correction s\'affiche à la fin.', 'Answers are shown at the end.')),
         const SizedBox(height: 16),
-        WideButton(app.tr('Commencer l\'examen', 'Start the exam'), Icons.play_arrow, () => _start()),
+        WideButton(_isSeries ? app.tr('Commencer la série', 'Start the series') : app.tr('Commencer l\'examen', 'Start the exam'), Icons.play_arrow, () => _start()),
       ] else ...[
         Text(app.tr('Choisis un thème', 'Pick a topic'), style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
         const SizedBox(height: 8),
@@ -303,7 +337,11 @@ class _CodePageState extends State<CodePage> {
           widget.practice
               ? app.tr('bonnes réponses', 'correct answers')
               : (ok
-                  ? app.tr('Code réussi ! Le plateau est débloqué.', 'Code passed! The yard test is unlocked.')
+                  ? (_isSeries
+                      ? app.tr('Série réussie ! La suivante est débloquée.', 'Series passed! The next one is unlocked.')
+                      : widget.category == LicenceCategory.b
+                          ? app.tr('Code réussi ! Le plateau est débloqué.', 'Code passed! The yard test is unlocked.')
+                          : app.tr('Examen blanc réussi !', 'Mock exam passed!'))
                   : app.tr('Échec : il faut $passMark bonnes réponses.', 'Failed: you need $passMark correct answers.')),
           textAlign: TextAlign.center,
           style: TextStyle(fontSize: 17, color: ok ? Colors.greenAccent : Colors.orangeAccent),

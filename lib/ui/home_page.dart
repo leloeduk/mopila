@@ -1,9 +1,15 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app_state.dart';
 import '../drive/city_exam.dart';
 import '../drive/plateau.dart';
 import 'city_art.dart';
+import 'city_plan_page.dart';
+import 'ads_page.dart';
+import 'garage_page.dart';
+import 'licence_page.dart';
+import 'code_course_page.dart';
 import 'code_page.dart';
 import 'common.dart';
 import 'competition_page.dart';
@@ -49,7 +55,7 @@ class HomePage extends StatelessWidget {
 
   void _open(BuildContext context, Stage s) {
     final page = switch (s) {
-      Stage.code => const CodePage(),
+      Stage.code => const CodeCoursePage(),
       Stage.plateau => DrivePage(course: PlateauCourse()),
       Stage.city => DrivePage(course: CityCourse(mission: Mission(MissionKind.exam, city: app.city))),
     };
@@ -61,172 +67,267 @@ class HomePage extends StatelessWidget {
 
   void _go(BuildContext context, Widget page) => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
 
+  void _stageSheet(BuildContext context, int i) {
+    final s = _stages[i];
+    final stage = s.$1;
+    final locked = !app.unlocked(stage);
+    final passed = app.passed[stage]!;
+    final best = app.best[stage]!;
+    final bestText = stage == Stage.code ? '$best/40' : '$best/100';
+    final color = _nodeColor(i);
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (c) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                '${app.tr('Étape', 'Step')} ${i + 1} · ${app.t(s.$3)}',
+                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: locked ? Duo.sub : color),
+              ),
+              const SizedBox(height: 6),
+              Text(app.t(s.$4), style: const TextStyle(fontSize: 15, height: 1.3, color: Duo.sub)),
+              if (best > 0 || passed)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    '${passed ? app.tr('Réussi', 'Passed') : app.tr('Non validé', 'Not passed')} · '
+                    '${app.tr('meilleur', 'best')} $bestText',
+                    style: TextStyle(fontWeight: FontWeight.w800, color: passed ? Duo.green : Duo.orange),
+                  ),
+                ),
+              const SizedBox(height: 16),
+              if (locked)
+                ChunkyButton(
+                  onTap: null,
+                  child: Text(app.tr('Réussis l\'étape précédente', 'Pass the previous step').toUpperCase()),
+                )
+              else
+                ChunkyButton(
+                  color: color,
+                  onTap: () {
+                    Navigator.pop(c);
+                    _open(context, stage);
+                  },
+                  child: Text((passed ? app.tr('Refaire', 'Retry') : app.tr('Commencer', 'Start')).toUpperCase()),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  static Color _nodeColor(int i) => const [Duo.green, Duo.blue, Duo.purple][i];
+
+  String _mascotLine(int done) {
+    if (app.licensed) return app.tr('Tu as ton permis ! Continue à conduire pour progresser.', 'You got your licence! Keep driving to level up.');
+    if (done == 0) return app.tr('Salut, je suis Mopi ! Commence par le code de la route.', "Hi, I'm Mopi! Start with the highway code.");
+    if (done == 1) return app.tr('Bravo ! Direction le plateau.', 'Well done! On to the yard.');
+    return app.tr('Dernière ligne droite : l\'examen en ville !', 'Final stretch: the city test!');
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: app,
     builder: (context, _) {
       final done = Stage.values.where((s) => app.passed[s]!).length;
+      final current = Stage.values.indexWhere((s) => !app.passed[s]!);
+      const xs = [0.0, -.5, .45, 0.0];
       return Scaffold(
-        body: Container(
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [Color(0xFF0B1F3A), Color(0xFF0B0F1A)],
-            ),
-          ),
-          child: SafeArea(
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 680),
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                  children: [
-                    Row(
-                      children: [
-                        CountryFlag(app.country),
-                        const SizedBox(width: 10),
-                        const Expanded(
-                          child: Text(
-                            'Mopila',
-                            style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900, letterSpacing: .5),
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: app.tr('Carte', 'Map'),
-                          icon: const Icon(Icons.public),
-                          onPressed: () => _go(context, const WorldMapPage()),
-                        ),
-                        IconButton(
-                          tooltip: app.tr('Compétition', 'Competition'),
-                          icon: const Icon(Icons.emoji_events_outlined),
-                          onPressed: () => _go(context, const CompetitionPage()),
-                        ),
-                        const LangSwitch(),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    const PlayerHeader(),
-                    const SizedBox(height: 4),
-                    if (app.licensed) const _LicenceCard(),
-                    _CityHero(
-                      examUnlocked: app.unlocked(Stage.city),
-                      examPassed: app.passed[Stage.city]!,
-                      onFree: () => _drive(context, practice: true),
-                      onExam: () => _drive(context, practice: false),
-                      onCity: () => _go(context, const WorldMapPage()),
-                    ),
-                    _SectionTitle(app.tr('Explorer', 'Explore')),
-                    _ExploreGrid(
-                      tiles: [
-                        (
-                          Icons.public,
-                          const Color(0xFF00BFA5),
-                          app.tr('Carte Congo & RDC', 'Congo & DRC map'),
-                          app.tr('7 vraies villes en 3D', '7 real cities in 3D'),
-                          () => _go(context, const WorldMapPage()),
-                        ),
-                        (
-                          Icons.alt_route,
-                          const Color(0xFFFFC107),
-                          app.tr('Voyager', 'Road trips'),
-                          app.tr('Pointe-Noire → Brazzaville, Kinshasa → Matadi…', 'Pointe-Noire → Brazzaville, Kinshasa → Matadi…'),
-                          () => _go(context, const TripsPage()),
-                        ),
-                        (
-                          Icons.school,
-                          const Color(0xFF7C5CFF),
-                          app.tr('Le cours', 'The course'),
-                          app.tr('Leçons, quiz et pratique', 'Lessons, quizzes and practice'),
-                          () => _go(context, const CoursesPage()),
-                        ),
-                        (
-                          Icons.local_taxi,
-                          const Color(0xFFFF7043),
-                          app.tr('Conduite pro', 'Pro driving'),
-                          app.tr('Taxi, moto-taxi, livraison, bus, entreprises', 'Taxi, moto-taxi, delivery, bus, companies'),
-                          () => _go(context, const ProPage()),
-                        ),
-                        (
-                          Icons.emoji_events,
-                          const Color(0xFFFFB300),
-                          app.tr('Compétition de la semaine', 'Weekly competition'),
-                          app.tr('Podium Congo & RDC, chaque lundi on repart à zéro', 'Congo & DRC podium, restarts every Monday'),
-                          () => _go(context, const CompetitionPage()),
-                        ),
-                        (
-                          Icons.library_music,
-                          const Color(0xFFE040FB),
-                          app.tr('Ma musique', 'My music'),
-                          app.tr("Tes chansons dans la voiture : religieux, rumba d'antan…", 'Your songs in the car: religious, classic rumba…'),
-                          () => _go(context, const MusicPage()),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    const DailyChallenges(),
-                    _SectionTitle(
-                      app.tr('Ton parcours vers le permis', 'Your road to the licence'),
-                      trailing: '$done/3',
-                    ),
-                    for (final (i, s) in _stages.indexed)
-                      _StageCard(
-                        index: i + 1,
-                        stage: s.$1,
+        backgroundColor: Duo.bg,
+        body: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560),
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+                children: [
+                  _TopBar(onMap: () => _go(context, const WorldMapPage())),
+                  const SizedBox(height: 14),
+                  MascotSays(_mascotLine(done), cheer: done > 0),
+                  const SizedBox(height: 14),
+                  if (app.licensed) const _LicenceCard(),
+                  _CityHero(
+                    examUnlocked: app.unlocked(Stage.city),
+                    examPassed: app.passed[Stage.city]!,
+                    onFree: () => _drive(context, practice: true),
+                    onExam: () => _drive(context, practice: false),
+                    onCity: () => _go(context, const WorldMapPage()),
+                  ),
+                  const SizedBox(height: 18),
+                  _UnitBanner(
+                    title: app.tr('Permis B', 'Licence B'),
+                    subtitle: app.tr('Ton parcours en 3 étapes', 'Your path in 3 steps'),
+                    trailing: '$done/3',
+                  ),
+                  const SizedBox(height: 14),
+                  for (final (i, s) in _stages.indexed) ...[
+                    Align(
+                      alignment: Alignment(xs[i], 0),
+                      child: _PathNode(
                         icon: s.$2,
-                        title: app.t(s.$3),
-                        subtitle: app.t(s.$4),
-                        onTap: app.unlocked(s.$1) ? () => _open(context, s.$1) : null,
+                        color: _nodeColor(i),
+                        done: app.passed[s.$1]!,
+                        locked: !app.unlocked(s.$1),
+                        current: i == current,
+                        label: app.t(s.$3),
+                        onTap: () => _stageSheet(context, i),
                       ),
-                    _SectionTitle(app.tr('Entraînement', 'Practice')),
-                    _ShortcutTile(
-                      icon: Icons.menu_book_rounded,
-                      color: const Color(0xFF7C5CFF),
-                      title: app.tr('Réviser le code', 'Study the highway code'),
-                      subtitle: app.tr('Par thème, avec la correction expliquée', 'By topic, with explained answers'),
-                      onTap: () =>
-                          Navigator.of(context)
-                              .push(MaterialPageRoute<void>(builder: (_) => const CodePage(practice: true))),
-                    ),
-                    const SizedBox(height: 14),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        FilterChip(
-                          avatar: Icon(app.highQuality ? Icons.hd : Icons.speed, size: 18),
-                          label: Text(
-                            app.highQuality
-                                ? app.tr('Graphismes : élevés', 'Graphics: high')
-                                : app.tr('Graphismes : rapides', 'Graphics: fast'),
-                          ),
-                          selected: app.highQuality,
-                          onSelected: (_) => app.toggleQuality(),
-                        ),
-                        ActionChip(
-                          avatar: Icon(app.sound.on ? Icons.volume_up : Icons.volume_off, size: 18),
-                          label: Text(app.tr('Sons', 'Sound')),
-                          onPressed: () => showSoundSettings(context),
-                        ),
-                        ActionChip(
-                          avatar: const Icon(Icons.restart_alt, size: 18),
-                          label: Text(app.tr('Remettre à zéro', 'Reset progress')),
-                          onPressed: () => _confirmReset(context),
-                        ),
-                      ],
                     ),
                     const SizedBox(height: 18),
-                    Text(
-                      app.tr(
-                        'Questions d\'entraînement basées sur les règles générales (convention de Vienne). '
-                            'Ce n\'est pas l\'examen officiel. Plans des villes : © les contributeurs OpenStreetMap (ODbL).',
-                        'Practice questions based on general rules (Vienna convention). '
-                            'This is not the official exam. City maps: © OpenStreetMap contributors (ODbL).',
-                      ),
-                      style: const TextStyle(color: Colors.white38, fontSize: 12),
-                    ),
                   ],
-                ),
+                  Align(
+                    alignment: Alignment(xs[3], 0),
+                    child: _PathNode(
+                      icon: Icons.emoji_events_rounded,
+                      color: Duo.yellow,
+                      done: app.licensed,
+                      locked: !app.licensed,
+                      current: false,
+                      label: app.tr('Permis', 'Licence'),
+                      onTap: () => app.licensed
+                          ? Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const LicencePage()))
+                          : (ScaffoldMessenger.of(context)
+                            ..hideCurrentSnackBar()
+                            ..showSnackBar(SnackBar(
+                              behavior: SnackBarBehavior.floating,
+                              content: Text(app.tr('Valide le code, le plateau puis l\'examen pour recevoir ton permis.',
+                                  'Pass the theory, the yard and the road test to get your licence.')),
+                            ))),
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  const DailyChallenges(),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _BigAction(
+                          icon: Icons.garage_rounded,
+                          color: const Color(0xFF1E88E5),
+                          title: app.tr('Mon véhicule', 'My vehicle'),
+                          line: app.tr('Voiture, moto, vélo, bus, camion', 'Car, moto, bike, bus, lorry'),
+                          onTap: () => _go(context, const GaragePage()),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _BigAction(
+                          icon: Icons.campaign,
+                          color: const Color(0xFF2E7D32),
+                          title: app.tr('Ma publicité', 'My ad'),
+                          line: app.tr('Texte ou image + contact sur les panneaux', 'Text or picture + contact on the boards'),
+                          onTap: () => _go(context, const AdsPage()),
+                        ),
+                      ),
+                    ],
+                  ),
+                  _SectionTitle(app.tr('Explorer', 'Explore')),
+                  _ExploreGrid(
+                    tiles: [
+                      (
+                        Icons.menu_book_rounded,
+                        Duo.purple,
+                        app.tr('Réviser le code', 'Study the code'),
+                        app.tr('Par thème, corrigé expliqué', 'By topic, explained'),
+                        () => _go(context, const CodePage(practice: true)),
+                      ),
+                      (
+                        Icons.school_rounded,
+                        Duo.blue,
+                        app.tr('Le cours', 'The course'),
+                        app.tr('Leçons et quiz', 'Lessons and quizzes'),
+                        () => _go(context, const CoursesPage()),
+                      ),
+                      (
+                        Icons.route_rounded,
+                        Duo.blue,
+                        app.tr('Plan & itinéraire', 'Plan & route'),
+                        app.tr('Trace ton trajet à ${app.city.name}', 'Trace your route in ${app.city.name}'),
+                        () => _go(context, CityPlanPage(city: app.city)),
+                      ),
+                      (
+                        Icons.public,
+                        const Color(0xFF00CDA6),
+                        app.tr('Carte Congo & RDC', 'Congo & DRC map'),
+                        app.tr('7 villes en 3D', '7 cities in 3D'),
+                        () => _go(context, const WorldMapPage()),
+                      ),
+                      (
+                        Icons.alt_route,
+                        Duo.yellow,
+                        app.tr('Voyager', 'Road trips'),
+                        app.tr('Pointe-Noire → Brazzaville…', 'Pointe-Noire → Brazzaville…'),
+                        () => _go(context, const TripsPage()),
+                      ),
+                      (
+                        Icons.local_taxi,
+                        Duo.orange,
+                        app.tr('Conduite pro', 'Pro driving'),
+                        app.tr('Taxi, bus, livraison', 'Taxi, bus, delivery'),
+                        () => _go(context, const ProPage()),
+                      ),
+                      (
+                        Icons.emoji_events,
+                        const Color(0xFFFFB020),
+                        app.tr('Compétition', 'Competition'),
+                        app.tr('Podium chaque semaine', 'Weekly podium'),
+                        () => _go(context, const CompetitionPage()),
+                      ),
+                      (
+                        Icons.campaign,
+                        Duo.green,
+                        app.tr('Ma publicité', 'My ad'),
+                        app.tr('Ta pub sur les panneaux', 'Your ad on the billboards'),
+                        () => _go(context, const AdsPage()),
+                      ),
+                      (
+                        Icons.library_music,
+                        const Color(0xFFFF6BD6),
+                        app.tr('Ma musique', 'My music'),
+                        app.tr('Tes chansons en voiture', 'Your songs in the car'),
+                        () => _go(context, const MusicPage()),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      FilterChip(
+                        avatar: Icon(app.highQuality ? Icons.hd : Icons.speed, size: 18),
+                        label: Text(app.highQuality ? app.tr('Graphismes : élevés', 'Graphics: high') : app.tr('Graphismes : rapides', 'Graphics: fast')),
+                        selected: app.highQuality,
+                        onSelected: (_) => app.toggleQuality(),
+                      ),
+                      ActionChip(
+                        avatar: Icon(app.sound.on ? Icons.volume_up : Icons.volume_off, size: 18),
+                        label: Text(app.tr('Sons', 'Sound')),
+                        onPressed: () => showSoundSettings(context),
+                      ),
+                      ActionChip(
+                        avatar: const Icon(Icons.restart_alt, size: 18),
+                        label: Text(app.tr('Remettre à zéro', 'Reset progress')),
+                        onPressed: () => _confirmReset(context),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  Text(
+                    app.tr(
+                      'Questions d\'entraînement basées sur les règles générales (convention de Vienne). '
+                          'Ce n\'est pas l\'examen officiel. Plans des villes : © les contributeurs OpenStreetMap (ODbL).',
+                      'Practice questions based on general rules (Vienna convention). '
+                          'This is not the official exam. City maps: © OpenStreetMap contributors (ODbL).',
+                    ),
+                    style: const TextStyle(color: Colors.white38, fontSize: 12),
+                  ),
+                ],
               ),
             ),
           ),
@@ -256,92 +357,226 @@ class HomePage extends StatelessWidget {
   }
 }
 
-class _StageCard extends StatelessWidget {
-  const _StageCard({
-    required this.index,
-    required this.stage,
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    required this.onTap,
-  });
-  final int index;
-  final Stage stage;
-  final IconData icon;
-  final String title, subtitle;
-  final VoidCallback? onTap;
+
+/// Streak, XP/level, map and language (top of the home screen).
+class _TopBar extends StatelessWidget {
+  const _TopBar({required this.onMap});
+  final VoidCallback onMap;
 
   @override
   Widget build(BuildContext context) {
-    final passed = app.passed[stage]!;
-    final locked = onTap == null;
-    final best = app.best[stage]!;
-    final bestText = stage == Stage.code ? '$best/40' : '$best/100';
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Material(
-        color: passed ? const Color(0xFF0F3B22) : const Color(0xFF131A2B),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: BorderSide(
-            color: passed
-                ? brandGreen.withValues(alpha: .6)
-                : locked
-                ? Colors.white10
-                : brandBlue.withValues(alpha: .5),
+    void profile() => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ProfilePage()));
+    return Column(
+      children: [
+        Row(
+          children: [
+            GestureDetector(onTap: onMap, child: CountryFlag(app.country, width: 40)),
+            const Spacer(),
+            _Stat(glyph('🔥', size: 26, dim: app.streak == 0), '${app.streak}', Duo.orange, profile),
+            const SizedBox(width: 6),
+            _Stat(glyph('⭐', size: 24), '${app.xp}', Duo.yellow, profile),
+            const SizedBox(width: 6),
+            _Stat(const Icon(Icons.emoji_events_outlined, color: Duo.yellow, size: 26), '', Duo.yellow,
+                () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const CompetitionPage()))),
+            const SizedBox(width: 6),
+            const LangSwitch(),
+          ],
+        ),
+        const SizedBox(height: 10),
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: profile,
+          child: Row(
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(color: Duo.blue, borderRadius: BorderRadius.circular(10)),
+                child: Text('${app.level}', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 17)),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(app.t(levelTitle(app.level)), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                    const SizedBox(height: 4),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: LinearProgressIndicator(
+                        value: app.levelProgress.clamp(0.0, 1.0),
+                        minHeight: 10,
+                        color: Duo.green,
+                        backgroundColor: Duo.line,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Row(
-              children: [
-                CircleAvatar(
-                  radius: 24,
-                  backgroundColor: locked ? Colors.white12 : (passed ? brandGreen : brandBlue),
-                  child: Icon(locked ? Icons.lock : (passed ? Icons.check : icon), color: Colors.white),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '${app.tr('Étape', 'Step')} $index · $title',
-                        style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w700,
-                          color: locked ? Colors.white38 : null,
+      ],
+    );
+  }
+}
+
+class _Stat extends StatelessWidget {
+  const _Stat(this.icon, this.value, this.color, this.onTap);
+  final Widget icon;
+  final String value;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+    behavior: HitTestBehavior.opaque,
+    onTap: onTap,
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 48, minWidth: 40),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          icon,
+          if (value.isNotEmpty) ...[
+            const SizedBox(width: 3),
+            Text(value, style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: color)),
+          ],
+        ],
+      ),
+    ),
+  );
+}
+
+/// Green "unit" banner heading the learning path.
+class _UnitBanner extends StatelessWidget {
+  const _UnitBanner({required this.title, required this.subtitle, required this.trailing});
+  final String title, subtitle, trailing;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
+    decoration: BoxDecoration(
+      color: Duo.green,
+      borderRadius: BorderRadius.circular(18),
+      boxShadow: [BoxShadow(color: Duo.edge(Duo.green), offset: const Offset(0, 5))],
+    ),
+    child: Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title.toUpperCase(), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 20)),
+              Text(subtitle, style: const TextStyle(fontWeight: FontWeight.w700, color: Color(0xE6FFFFFF))),
+            ],
+          ),
+        ),
+        Text(trailing, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 22)),
+      ],
+    ),
+  );
+}
+
+/// Round 3D node on the learning path.
+class _PathNode extends StatefulWidget {
+  const _PathNode({
+    required this.icon,
+    required this.color,
+    required this.done,
+    required this.locked,
+    required this.current,
+    required this.label,
+    required this.onTap,
+  });
+  final IconData icon;
+  final Color color;
+  final bool done, locked, current;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  State<_PathNode> createState() => _PathNodeState();
+}
+
+class _PathNodeState extends State<_PathNode> with SingleTickerProviderStateMixin {
+  late final AnimationController _bob = AnimationController(vsync: this, duration: const Duration(milliseconds: 900));
+  bool _down = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.current) _bob.repeat(reverse: true);
+  }
+
+  @override
+  void dispose() {
+    _bob.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final face = widget.locked ? Duo.line : (widget.done ? Duo.yellow : widget.color);
+    final edge = Duo.edge(face);
+    return Semantics(
+      button: true,
+      label: widget.label,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (_) => setState(() => _down = true),
+        onTapCancel: () => setState(() => _down = false),
+        onTapUp: (_) {
+          setState(() => _down = false);
+          HapticFeedback.selectionClick();
+          widget.onTap();
+        },
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              height: 28,
+              child: widget.current
+                  ? AnimatedBuilder(
+                      animation: _bob,
+                      builder: (_, child) => Transform.translate(offset: Offset(0, -4 * _bob.value), child: child),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: Duo.card,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: Duo.line, width: 2),
                         ),
+                        child: Text(app.tr('COMMENCER', 'START'),
+                            style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13, color: widget.color)),
                       ),
-                      const SizedBox(height: 2),
-                      Text(subtitle, style: TextStyle(color: locked ? Colors.white30 : Colors.white70)),
-                      if (best > 0 || passed)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: Text(
-                            '${passed ? app.tr('Réussi', 'Passed') : app.tr('Non validé', 'Not passed')} · '
-                            '${app.tr('meilleur', 'best')} $bestText',
-                            style: TextStyle(color: passed ? Colors.greenAccent : Colors.amber, fontSize: 12),
-                          ),
-                        ),
-                      if (locked)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: Text(
-                            app.tr('Réussis l\'étape précédente pour débloquer', 'Pass the previous step to unlock'),
-                            style: const TextStyle(color: Colors.white38, fontSize: 12),
-                          ),
-                        ),
-                    ],
+                    )
+                  : null,
+            ),
+            SizedBox(
+              width: 84,
+              height: 84,
+              child: AnimatedPadding(
+                duration: const Duration(milliseconds: 60),
+                padding: EdgeInsets.only(top: _down ? 6 : 0),
+                child: Container(
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: face,
+                    boxShadow: _down ? null : [BoxShadow(color: edge, offset: const Offset(0, 6))],
+                  ),
+                  child: Icon(
+                    widget.locked ? Icons.lock_rounded : (widget.done ? Icons.check_rounded : widget.icon),
+                    size: 40,
+                    color: widget.locked ? Duo.sub : (widget.done ? const Color(0xFF3A2D00) : Colors.white),
                   ),
                 ),
-                if (!locked) const Icon(Icons.chevron_right),
-              ],
+              ),
             ),
-          ),
+            const SizedBox(height: 6),
+            Text(widget.label, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: widget.locked ? Duo.sub : Colors.white)),
+          ],
         ),
       ),
     );
@@ -352,39 +587,30 @@ class _LicenceCard extends StatelessWidget {
   const _LicenceCard();
 
   @override
-  Widget build(BuildContext context) => Container(
-    margin: const EdgeInsets.only(bottom: 12),
-    padding: const EdgeInsets.all(16),
-    decoration: BoxDecoration(
-      borderRadius: BorderRadius.circular(14),
-      gradient: const LinearGradient(colors: [Color(0xFFE8F0FA), Color(0xFFF7E9EC)]),
-      border: Border.all(color: brandBlue, width: 2),
-    ),
-    child: Row(
-      children: [
-        CountryFlag(app.country, width: 54),
-        const SizedBox(width: 14),
-        Expanded(
-          child: DefaultTextStyle(
-            style: const TextStyle(color: Color(0xFF0B1F3A)),
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: ChunkyCard(
+      onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const LicencePage())),
+      color: const Color(0xFF2A3A14),
+      border: Duo.green,
+      child: Row(
+        children: [
+          CountryFlag(app.country, width: 54),
+          const SizedBox(width: 14),
+          Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  app.tr('PERMIS DE CONDUIRE · B', 'DRIVING LICENCE · B'),
-                  style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
-                ),
-                Text(app.tr('République du Congo — permis d\'entraînement', 'Republic of Congo — practice licence')),
-                Text(
-                  app.tr('Félicitations, toutes les étapes sont validées !', 'Congratulations, every step is passed!'),
-                  style: const TextStyle(fontSize: 12),
-                ),
+                Text(app.tr('PERMIS DE CONDUIRE · B', 'DRIVING LICENCE · B'),
+                    style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: Duo.green)),
+                Text(app.tr('Toutes les étapes validées · touche pour voir ton certificat', 'Every step passed · tap to see your certificate'),
+                    style: const TextStyle(fontSize: 13, color: Duo.sub)),
               ],
             ),
           ),
-        ),
-        const Icon(Icons.verified, color: brandGreen, size: 36),
-      ],
+          const Icon(Icons.verified, color: Duo.green, size: 36),
+        ],
+      ),
     ),
   );
 }
@@ -408,8 +634,7 @@ class _CityHero extends StatelessWidget {
       margin: const EdgeInsets.only(top: 8),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: brandYellow.withValues(alpha: .35)),
-        boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 24, offset: Offset(0, 10))],
+        border: const Border.fromBorderSide(BorderSide(color: Duo.line, width: 2)),
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(21),
@@ -427,7 +652,7 @@ class _CityHero extends StatelessWidget {
                         gradient: LinearGradient(
                           begin: Alignment.topCenter,
                           end: Alignment.bottomCenter,
-                          colors: [Color(0x88000000), Color(0x00000000), Color(0x00000000), Color(0xFF101626)],
+                          colors: [Color(0x88000000), Color(0x00000000), Color(0x00000000), Duo.card],
                           stops: [0, .3, .78, 1],
                         ),
                       ),
@@ -452,7 +677,7 @@ class _CityHero extends StatelessWidget {
               ),
             ),
             Container(
-              color: const Color(0xFF101626),
+              color: Duo.card,
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -492,43 +717,27 @@ class _CityHero extends StatelessWidget {
                   Row(
                     children: [
                       Expanded(
-                        flex: 3,
-                        child: FilledButton.icon(
-                          style: FilledButton.styleFrom(
-                            backgroundColor: brandYellow,
-                            foregroundColor: const Color(0xFF14120A),
-                            minimumSize: const Size.fromHeight(54),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                            textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                        child: ChunkyButton(
+                          onTap: onFree,
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [const Icon(Icons.play_arrow_rounded, size: 28), Text(app.tr('CONDUIRE', 'DRIVE'))],
                           ),
-                          onPressed: onFree,
-                          icon: const Icon(Icons.play_arrow_rounded, size: 28),
-                          label: Text(app.tr('Conduire', 'Drive')),
                         ),
                       ),
                       const SizedBox(width: 10),
                       Expanded(
-                        flex: 3,
-                        child: OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            minimumSize: const Size.fromHeight(54),
-                            foregroundColor: Colors.white,
-                            backgroundColor: Colors.black.withValues(alpha: .25),
-                            side: BorderSide(color: Colors.white.withValues(alpha: examUnlocked ? .6 : .2)),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                            textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-                          ),
-                          onPressed: examUnlocked ? onExam : () => _lockedInfo(context),
-                          icon: Icon(
-                            examPassed
-                                ? Icons.verified
-                                : examUnlocked
-                                ? Icons.assignment_turned_in_outlined
-                                : Icons.lock_outline,
-                          ),
-                          label: Text(
-                            app.tr('Examen', 'Test'),
-                            style: TextStyle(color: examUnlocked ? null : Colors.white54),
+                        child: ChunkyButton(
+                          color: Duo.blue,
+                          outlined: true,
+                          onTap: examUnlocked ? onExam : () => _lockedInfo(context),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(examPassed ? Icons.verified : (examUnlocked ? Icons.assignment_turned_in_outlined : Icons.lock_outline), size: 22),
+                              const SizedBox(width: 6),
+                              Text(app.tr('EXAMEN', 'TEST')),
+                            ],
                           ),
                         ),
                       ),
@@ -649,9 +858,9 @@ class _Feature extends StatelessWidget {
 }
 
 class _SectionTitle extends StatelessWidget {
-  const _SectionTitle(this.text, {this.trailing});
+  const _SectionTitle(this.text);
   final String text;
-  final String? trailing;
+
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -669,11 +878,6 @@ class _SectionTitle extends StatelessWidget {
             ),
           ),
         ),
-        if (trailing != null)
-          Text(
-            trailing!,
-            style: const TextStyle(fontWeight: FontWeight.w800, color: brandYellow),
-          ),
       ],
     ),
   );
@@ -693,34 +897,57 @@ class _ShortcutTile extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
+  Widget build(BuildContext context) => ChunkyCard(
+    onTap: onTap,
+    child: Row(
+      children: [
+        Container(
+          width: 50,
+          height: 50,
+          decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(14)),
+          child: Icon(icon, color: Colors.white, size: 28),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w900)),
+              const SizedBox(height: 2),
+              Text(subtitle, style: const TextStyle(color: Duo.sub, fontSize: 12.5, fontWeight: FontWeight.w600)),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+/// Large coloured shortcut card (garage, ads) on the home page.
+class _BigAction extends StatelessWidget {
+  const _BigAction({required this.icon, required this.color, required this.title, required this.line, required this.onTap});
+  final IconData icon;
+  final Color color;
+  final String title, line;
+  final VoidCallback onTap;
+
+  @override
   Widget build(BuildContext context) => Material(
-    color: const Color(0xFF131A2B),
+    color: color,
     borderRadius: BorderRadius.circular(16),
     child: InkWell(
       borderRadius: BorderRadius.circular(16),
       onTap: onTap,
       child: Padding(
         padding: const EdgeInsets.all(14),
-        child: Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Container(
-              width: 46,
-              height: 46,
-              decoration: BoxDecoration(color: color.withValues(alpha: .18), borderRadius: BorderRadius.circular(12)),
-              child: Icon(icon, color: color),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-                  const SizedBox(height: 2),
-                  Text(subtitle, style: const TextStyle(color: Colors.white60, fontSize: 13)),
-                ],
-              ),
-            ),
-            const Icon(Icons.chevron_right, color: Colors.white38),
+            Icon(icon, color: Colors.white, size: 30),
+            const SizedBox(height: 8),
+            Text(title, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 16)),
+            const SizedBox(height: 2),
+            Text(line, style: const TextStyle(color: Colors.white70, fontSize: 12), maxLines: 2, overflow: TextOverflow.ellipsis),
           ],
         ),
       ),

@@ -142,16 +142,17 @@ class _LoginPageState extends State<LoginPage> {
                                         shadows: [Shadow(color: Colors.black87, blurRadius: 12)],
                                       ),
                                     ),
-                                    Text(
-                                      app.tr(
-                                        'Ton permis, au Congo et en RDC.',
-                                        'Your licence, in Congo and the DRC.',
-                                      ),
-                                      textAlign: TextAlign.center,
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontWeight: FontWeight.w600,
-                                        shadows: [Shadow(color: Colors.black87, blurRadius: 8)],
+                                    Container(
+                                      margin: const EdgeInsets.only(top: 4),
+                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                                      decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(20)),
+                                      child: Text(
+                                        app.tr(
+                                          'Ton permis, au Congo et en RDC.',
+                                          'Your licence, in Congo and the DRC.',
+                                        ),
+                                        textAlign: TextAlign.center,
+                                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
                                       ),
                                     ),
                                   ],
@@ -199,8 +200,13 @@ class _LoginPageState extends State<LoginPage> {
                       ),
                       const SizedBox(height: 10),
                       // Guest.
-                      FilledButton.tonalIcon(
-                        style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(56), shape: shape),
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size.fromHeight(56),
+                          shape: shape,
+                          backgroundColor: Duo.green,
+                          foregroundColor: Colors.white,
+                        ),
                         onPressed: auth.busy ? null : auth.continueAsGuest,
                         icon: const Icon(Icons.sports_esports),
                         label: Text(

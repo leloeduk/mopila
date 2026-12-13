@@ -97,7 +97,7 @@ class PlateauCourse extends Course {
     final m = g.mats;
     final s = g.scene;
     // Ground: grass all around, a concrete yard in the middle.
-    s.add(Node(mesh: Mesh(PlaneGeometry(width: 900, depth: 900), m.grass)));
+    s.add(Node(mesh: Mesh(PlaneGeometry(width: 900, depth: 900), m.plane(m.grass, 900, 900, tile: 5))));
     final yard = MeshAcc()..flatQuad(vm.Vector2(-55, -40), vm.Vector2(55, -40), vm.Vector2(55, 40), vm.Vector2(-55, 40), 0);
     final concrete = pbr(0.5, 0.5, 0.48, rough: 0.95, layer: 2);
     s.add(Node(mesh: Mesh(yard.build()!, concrete)));
@@ -339,7 +339,7 @@ class PlateauCourse extends Course {
   }
 
   List<vm.Vector2> _corners(DriveGame g) {
-    final f = g.forward * DriveGame.halfLength, r = g.rightDir * DriveGame.halfWidth;
+    final f = g.forward * g.halfLength, r = g.rightDir * g.halfWidth;
     return [g.pos + f + r, g.pos + f - r, g.pos - f + r, g.pos - f - r];
   }
 

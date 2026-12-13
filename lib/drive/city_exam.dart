@@ -2,10 +2,13 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show Color;
 
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_scene/scene.dart';
 import 'package:vector_math/vector_math.dart' as vm;
 
 import '../app_state.dart';
+import '../game/builders.dart' show GameAssets;
+import '../services/ads.dart';
 import '../services/company.dart';
 import '../services/sound/sound.dart';
 import '../world/billboards.dart';
@@ -14,6 +17,7 @@ import '../world/road_trip.dart';
 import 'city_map.dart';
 import 'city_world.dart';
 import 'drive_game.dart';
+import 'people.dart';
 import 'traffic.dart';
 
 /// Where the player is on the road graph.
@@ -48,7 +52,7 @@ enum MissionKind {
 
 /// A drive: the map (a city or a national road leg) and the job to do.
 class Mission {
-  const Mission(this.kind, {this.city, this.leg, this.destination});
+  const Mission(this.kind, {this.city, this.leg, this.destination, this.destPos, this.startPos});
   final MissionKind kind;
 
   /// City map (ignored for a trip).
@@ -57,6 +61,10 @@ class Mission {
 
   /// Free drive: name of the place to drive to (from the city map).
   final String? destination;
+
+  /// Free drive: a point picked on the plan (overrides a named place) and the
+  /// point to start from. Metres, x = east, y = north.
+  final vm.Vector2? destPos, startPos;
 
   CityInfo get cityOrDefault => city ?? AppState.instance.city;
 }
@@ -80,7 +88,9 @@ class CityCourse extends Course {
 
   late CityMap map;
   late CityWorld world;
+  CityWorld? _world; // null until built (dispose may come first)
   late Traffic traffic;
+  late Pedestrians pedestrians;
   late DriveGame _g;
   late math.Random _rng;
 
@@ -196,19 +206,45 @@ class CityCourse extends Course {
     _g = g;
     _rng = math.Random(seed ?? DateTime.now().millisecondsSinceEpoch);
     final leg = mission.leg;
+    // The players' ads (approved ones, plus the player's own) are fetched
+    // while the city is being built.
+    final adsLoading = leg != null ? Future.value(const <UserAd>[]) : AdService.instance.forCity();
+    final clock = Stopwatch()..start();
+    void lap(String step) => debugPrint('Chargement $step : ${clock.elapsedMilliseconds} ms');
     map = leg != null ? tripMap(leg) : await loadCityMap(mission.cityOrDefault);
-    world = CityWorld(map, g.mats, g.signs);
+    lap('carte');
+    world = _world = CityWorld(map, g.mats, g.signs);
     await world.build();
+    lap('ville');
     g.scene.add(world.root);
-    g.scene.add(await buildBillboards(map, g.mats));
-    traffic = Traffic(g, world, taxi: leg != null ? null : mission.cityOrDefault.id, highway: leg != null)..build();
+    _plan();
+    // Build the streets around the start before the car appears; the rest
+    // of the city is built around the car while driving.
+    final (startPos, _) = _startPose();
+    await world.loadAround(startPos);
+    lap('tuiles (${world.tileCount})');
+    // Billboards, with the players' ads (approved ones, plus the player's own).
+    // Never hold the start for long: without an answer the usual boards stay
+    // (the answer is kept for the next drive).
+    final ads = await adsLoading.timeout(const Duration(milliseconds: 1200), onTimeout: () => const <UserAd>[]);
+    g.scene.add(await buildBillboards(
+      map,
+      g.mats,
+      near: startPos,
+      radius: map.tiled ? CityWorld.keepRadius : 1400,
+      ads: ads,
+    ));
+    lap('panneaux pub');
+    final people = PeopleKit();
+    traffic = Traffic(g, world, taxi: leg != null ? null : mission.cityOrDefault.id, highway: leg != null, people: people)..build();
+    pedestrians = Pedestrians(world, people, g.scene, count: GameAssets.mobile ? 16 : 30);
+    lap('trafic et pietons');
     _beacon = Node()
       ..add(Node(mesh: Mesh(CylinderGeometry(bottomRadius: 1.2, topRadius: 1.2, height: 0.12, radialSegments: 24), g.mats.goal))
         ..position = vm.Vector3(0, 0.06, 0))
       ..add(Node(mesh: Mesh(CylinderGeometry(bottomRadius: 0.15, topRadius: 0.15, height: 14, radialSegments: 8), g.mats.goal))
         ..position = vm.Vector3(0, 7, 0));
     g.scene.add(_beacon!);
-    _plan();
   }
 
   static const _destKinds = {
@@ -232,13 +268,22 @@ class CityCourse extends Course {
       route = [RouteStep(first, first.a, first.b), ...?map.route(first.b, goalNode)];
       return;
     }
-    final centre = (map.boundsMin + map.boundsMax) * 0.5;
+    final centre = map.home;
     var starts = <Edge>[];
     for (final (rank, len, radius) in [(3, 70.0, 900.0), (2, 50.0, 1200.0), (1, 30.0, 1e9)]) {
       starts = map.edges
           .where((e) => e.drivable && !e.roundabout && e.rank >= rank && e.length > len && (e.at(e.length / 2) - centre).length < radius)
           .toList();
       if (starts.length >= 3) break;
+    }
+    final sp = mission.startPos;
+    if (sp != null) {
+      final near = map
+          .edgesNear(sp, 300)
+          .where((e) => e.drivable && !e.roundabout && e.length > 15)
+          .toList()
+        ..sort((a, b) => (a.at(a.length / 2) - sp).length.compareTo((b.at(b.length / 2) - sp).length));
+      if (near.isNotEmpty) starts = near.take(1).toList();
     }
     var dests = map.pois.where((p) => _destKinds.contains(p.kind) && _reachable(p)).toList();
     if (dests.length < 4) dests = map.pois.where(_reachable).toList();
@@ -260,7 +305,12 @@ class CityCourse extends Course {
       MissionKind.bus => (350.0, 900.0),
       _ => (450.0, 1500.0),
     };
-    final wanted = mission.destination == null ? null : map.pois.where((p) => p.name == mission.destination).firstOrNull;
+    // On a whole city, only places that can be within reach of the start.
+    final local = dests.where((p) => (p.pos - centre).length < maxLen + 1500).toList();
+    if (local.length >= 4) dests = local;
+    final wanted = mission.destPos != null
+        ? Poi(mission.destination ?? app.tr('Destination', 'Destination'), 'address', mission.destPos!)
+        : (mission.destination == null ? null : map.pois.where((p) => p.name == mission.destination).firstOrNull);
     for (var attempt = 0; attempt < 80; attempt++) {
       final relax = attempt > 50;
       final e = starts[_rng.nextInt(starts.length)];
@@ -277,7 +327,7 @@ class CityCourse extends Course {
           break;
         }
         final n = map.nearestNode(p.pos);
-        final r = map.route(node, n);
+        final r = map.route(node, n, maxCost: wanted == null && !relax ? maxLen * 1.45 : double.infinity);
         if (r == null || (r.isEmpty && wanted == null)) {
           ok = false;
           break;
@@ -331,8 +381,46 @@ class CityCourse extends Course {
     step = 0;
   }
 
-  @override
-  void start(DriveGame g) {
+  /// Free drive: a new destination picked on the map. Plans the route from
+  /// where the car is; false if no road leads there.
+  bool goTo(Poi p) {
+    if (kind != MissionKind.free) return false;
+    final n = map.nearestNode(p.pos);
+    final t = track;
+    List<RouteStep>? r;
+    if (t != null) {
+      final rest = map.route(t.ahead, n);
+      if (rest != null) r = [RouteStep(t.edge, t.behind, t.ahead), ...rest];
+    }
+    r ??= map.route(map.nearestNode(_g.pos), n);
+    if (r == null || r.isEmpty) return false;
+    stops
+      ..clear()
+      ..add(p);
+    stopIndex = 0;
+    goal = p;
+    goalNode = n;
+    arrived = false;
+    completed = false;
+    _stopWait = 0;
+    route = r;
+    step = 0;
+    final gp = map.nodes[goalNode];
+    _beacon?.position = vm.Vector3(gp.x, 0, gp.y);
+    return true;
+  }
+
+  /// Route length left, in metres (for the map).
+  double get routeLeft {
+    var d = 0.0;
+    for (var i = step; i < route.length; i++) {
+      d += route[i].edge.length;
+    }
+    return d;
+  }
+
+  /// Where the car starts: on the first road of the route, in its lane.
+  (vm.Vector2, double) _startPose() {
     final first = route.first;
     final e = first.edge;
     final fwd = first.from == e.a;
@@ -340,20 +428,28 @@ class CityCourse extends Course {
     var d = e.dirAt(s);
     if (!fwd) d = -d;
     final p = e.at(s) + vm.Vector2(d.y, -d.x) * (CityWorld.laneOffset(e) + (e.oneWay ? e.width / 4 : 0.4));
-    g.placeCar(p, math.atan2(d.x, d.y));
+    return (p, math.atan2(d.x, d.y));
+  }
+
+  @override
+  void start(DriveGame g) {
+    final (p, heading) = _startPose();
+    g.placeCar(p, heading);
     step = 0;
     final gp = map.nodes[goalNode];
     _beacon!.position = vm.Vector3(gp.x, 0, gp.y);
     traffic.clear();
+    pedestrians.clear();
     // Fill the streets before the car moves.
     for (var i = 0; i < 40; i++) {
       traffic.update(0.5);
+      pedestrians.update(p, 0.5);
     }
     world.updateLights(0);
   }
 
   @override
-  void dispose() {}
+  void dispose() => _world?.dispose();
 
   @override
   Course fresh() => CityCourse(mission: mission);
@@ -443,8 +539,10 @@ class CityCourse extends Course {
 
   @override
   void update(DriveGame g, double dt) {
+    world.stream(g.pos);
     world.updateLights(g.time);
     traffic.update(dt);
+    pedestrians.update(g.pos, dt);
     if (g.phase != DrivePhase.driving) return;
     elapsed += dt;
     // Distance driven (counts for challenges and badges, per 100 m).
@@ -456,7 +554,7 @@ class CityCourse extends Course {
         ..event('meters', 100)
         ..event(mission.leg == null ? 'city_${mission.cityOrDefault.id}' : 'road_meters', 100)
         ..addXp(2);
-      if (g.timeOfDay == 2 && _driven == 500) AppState.instance.event('night_drive');
+      if (g.isNight && _driven == 500) AppState.instance.event('night_drive');
     }
     if (_endTimer >= 0) {
       _endTimer -= dt;
@@ -528,7 +626,7 @@ class CityCourse extends Course {
       } else {
         _brakeHeld = 0;
       }
-      final lateral = g.speed * g.speed / DriveGame.wheelBase * math.tan(g.steer);
+      final lateral = g.speed * g.speed / g.wheelBase * math.tan(g.steer);
       if (lateral.abs() > 3.6 && _turnCool <= 0) {
         _turnCool = 4;
         sharpTurns++;
@@ -735,7 +833,7 @@ class CityCourse extends Course {
     for (var i = 0; i < 3; i++) {
       final c = g.bodyCircles[i];
       for (final b in map.buildingsNear(c)) {
-        const r = DriveGame.bodyRadius;
+        final r = g.bodyRadius;
         if (c.x < b.min.x - r || c.x > b.max.x + r || c.y < b.min.y - r || c.y > b.max.y + r) continue;
         final ring = b.ring;
         var inside = false;
