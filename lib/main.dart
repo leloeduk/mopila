@@ -35,8 +35,9 @@ import 'ui/login_page.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await AppState.instance.load();
-  await AuthService.instance.init();
-  await AppInfo.instance.init();
+  // Never stay on the splash: past a few seconds, start without them.
+  await AuthService.instance.init().timeout(const Duration(seconds: 8), onTimeout: () {});
+  await AppInfo.instance.init().timeout(const Duration(seconds: 3), onTimeout: () {});
   runApp(const PermisApp());
   // Prepare the 3D engine, the sounds and the chosen city in the
   // background, and again whenever the learner picks another city.

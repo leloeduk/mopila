@@ -76,7 +76,9 @@ class AuthService extends ChangeNotifier {
       } catch (_) {}
     }
     user = auth.currentUser;
-    if (user != null) await _onSignedIn(user!);
+    // Already signed in (reopening the app): show home at once and pull the
+    // progress from the cloud in the background.
+    if (user != null) unawaited(_onSignedIn(user!).whenComplete(notifyListeners));
     _sub = auth.authStateChanges().listen((u) async {
       if (u?.uid == user?.uid) return;
       user = u;

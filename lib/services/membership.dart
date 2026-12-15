@@ -30,7 +30,7 @@ class Membership {
     proUntil = null;
     var role = 'user', plan = 'free';
     try {
-      final m = await _db.collection('members').doc(uid).get();
+      final m = await _db.collection('members').doc(uid).get().timeout(const Duration(seconds: 6));
       final d = m.data();
       if (d != null) {
         if (d['role'] == 'admin') role = 'admin';
@@ -46,7 +46,7 @@ class Membership {
     }
     if (role != 'admin') {
       try {
-        if ((await _db.collection('admins').doc(uid).get()).exists) role = 'admin';
+        if ((await _db.collection('admins').doc(uid).get().timeout(const Duration(seconds: 6))).exists) role = 'admin';
       } catch (_) {}
     }
     app.setAccess(role: role, plan: plan);

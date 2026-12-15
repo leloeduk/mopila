@@ -34,7 +34,7 @@ class CloudSync {
     _uid = uid;
     final app = AppState.instance;
     try {
-      final snap = await _db.collection('users').doc(uid).get();
+      final snap = await _db.collection('users').doc(uid).get().timeout(const Duration(seconds: 6));
       var p = app.profile;
       if (snap.exists && snap.data() != null) {
         p = Profile.merge(p, Profile.fromJson(snap.data()!));
@@ -50,7 +50,9 @@ class CloudSync {
       app.addListener(_changed);
       _listening = true;
     }
-    await push();
+    // A write only completes when the server answers: never wait for it
+    // (offline or slow network would hold up the start).
+    unawaited(push());
   }
 
   void stop() {
@@ -84,7 +86,7 @@ class CloudSync {
           'streak': app.streak,
           'updatedAt': FieldValue.serverTimestamp(),
         });
-      await batch.commit();
+      await batch.commit().timeout(const Duration(seconds: 20));
     } catch (e) {
       _lastPushed = '';
       debugPrint('Cloud push failed: $e');
