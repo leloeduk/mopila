@@ -18,7 +18,7 @@ class CodePage extends StatefulWidget {
   /// Licence category whose course is used.
   final LicenceCategory category;
 
-  /// A series of 20 (its index in [LicenceCategory.series]); null for the
+  /// A series of 10 (its index in [LicenceCategory.series]); null for the
   /// 40-question mock exam.
   final int? series;
 
@@ -71,7 +71,10 @@ class _CodePageState extends State<CodePage> {
     pool.shuffle(_rng);
     if (_isSeries) {
       pool = [...widget.category.series[widget.series!]];
-    } else if (!widget.practice) {
+    } else if (widget.practice) {
+      // Practice by topic: short rounds of 10 questions.
+      pool = pool.take(LicenceCategory.seriesSize).toList();
+    } else {
       // The category's own questions first, then the general ones.
       final own = [...widget.category.specific]..shuffle(_rng);
       pool = [...own.take(examSize ~/ 2), ...pool.where((q) => !own.take(examSize ~/ 2).contains(q))];

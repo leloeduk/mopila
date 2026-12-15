@@ -21,7 +21,37 @@ enum LicenceCategory {
   final IconData icon;
   final Color color;
 
-  static const seriesSize = 20, seriesPass = 16;
+  /// Short series of 10 questions (8 right to pass), grouped in stages of
+  /// [stageSize] series: short goals that keep the learner coming back.
+  static const seriesSize = 10, seriesPass = 8, stageSize = 4;
+
+  /// Names of the stages, from the first steps to the expert level.
+  static const stageNames = <L>[
+    L('Débutant', 'Beginner'),
+    L('Apprenti', 'Apprentice'),
+    L('Initié', 'Initiate'),
+    L('Confirmé', 'Confirmed'),
+    L('Avancé', 'Advanced'),
+    L('Expert', 'Expert'),
+    L('Maître de la route', 'Road master'),
+  ];
+
+  static L stageName(int stage) => stage < stageNames.length
+      ? stageNames[stage]
+      : L('${stageNames.last.fr} ${stage - stageNames.length + 2}', '${stageNames.last.en} ${stage - stageNames.length + 2}');
+
+  /// Stage of series [i], and the number of stages.
+  static int stageOf(int i) => i ~/ stageSize;
+  int get stageCount => (series.length / stageSize).ceil();
+
+  /// Every series of [stage] passed.
+  bool stageDone(AppState app, int stage) {
+    final from = stage * stageSize, to = math.min(series.length, from + stageSize);
+    for (var i = from; i < to; i++) {
+      if (!passed(app, i)) return false;
+    }
+    return true;
+  }
 
   /// Questions specific to the category (the general ones come on top).
   List<Question> get specific => switch (this) {
@@ -59,26 +89,43 @@ enum LicenceCategory {
     return out;
   }
 
-  String _key(int i) => 'serie_${name}_$i';
+  String _key(int i) => 's10_${name}_$i';
 
-  /// Best score of series [i] (0 if never played).
-  int best(AppState app, int i) => app.profile.stat(_key(i));
+  /// Best score of series [i] (0 if never played). Series of the old
+  /// 20-question course already passed count as passed here too.
+  int best(AppState app, int i) {
+    final v = app.profile.stat(_key(i));
+    if (v > 0) return v;
+    return app.profile.stat('serie_${name}_${i ~/ 2}') >= 16 ? seriesPass : 0;
+  }
   bool passed(AppState app, int i) => best(app, i) >= seriesPass;
-  bool unlocked(AppState app, int i) => i == 0 || passed(app, i - 1);
+  /// Pro and admin accounts open every series at once.
+  bool unlocked(AppState app, int i) => i == 0 || app.isPro || passed(app, i - 1);
   int passedCount(AppState app) => [for (var i = 0; i < series.length; i++) if (passed(app, i)) i].length;
 
   /// The 40-question mock exam opens once every series is passed (or the
   /// code is already passed for licence B).
   bool examUnlocked(AppState app) =>
-      passedCount(app) == series.length || (this == LicenceCategory.b && app.passed[Stage.code]!);
+      app.isAdmin || passedCount(app) == series.length || (this == LicenceCategory.b && app.passed[Stage.code]!);
 
   /// Saves a series result; returns true if it was passed.
   bool record(AppState app, int i, int right) {
     final k = _key(i);
+    final stage = stageOf(i);
+    final stageBefore = stageDone(app, stage);
     if (right > app.profile.stat(k)) app.profile.stats[k] = right;
     final ok = right >= seriesPass;
     app.event(ok ? 'series_passed' : 'series_try');
-    app.addXp(ok ? 40 : 10, ok ? L('Série ${i + 1} du code $letter réussie', 'Code $letter series ${i + 1} passed') : null);
+    app.addXp(ok ? 25 : 5, ok ? L('Série ${i + 1} du code $letter réussie', 'Code $letter series ${i + 1} passed') : null);
+    if (right == seriesSize) app.event('series_perfect');
+    if (!stageBefore && stageDone(app, stage)) {
+      // A whole stage: a big reward (and a badge for the stages count).
+      final n = stageName(stage);
+      app.event('code_stage');
+      app.rewards.add(Reward('🏅', L('Étape ${stage + 1} terminée : ${n.fr}', 'Stage ${stage + 1} complete: ${n.en}'),
+          subtitle: const L('Nouvelle étape débloquée', 'New stage unlocked'), xp: 120, big: true));
+      app.addXp(120);
+    }
     app.save();
     app.touch();
     return ok;

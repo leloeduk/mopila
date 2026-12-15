@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
@@ -8,13 +9,15 @@ import 'package:path_provider/path_provider.dart';
 
 import 'synth.dart';
 
-/// Phone audio: the synthesized sounds are written once as small WAV files
-/// and played by a pool of players; the engine is three looping hums
-/// cross-faded by speed; speech uses the phone's text-to-speech.
+/// Phone audio: the synthesized sounds are written once (in a background
+/// isolate) as small WAV files, each preloaded in two low-latency players so
+/// a tap sounds at once; the engine is three looping hums cross-faded by
+/// speed; speech uses the phone's text-to-speech. Every player mixes with
+/// the others: by default Android gives the audio focus to the last player
+/// started, which silenced the engine as soon as an effect played.
 class SoundBackend {
-  final Map<Sfx, String> _files = {};
-  final List<AudioPlayer> _pool = [];
-  int _next = 0;
+  final Map<Sfx, List<AudioPlayer>> _sfx = {};
+  final Map<Sfx, int> _turn = {};
   final List<AudioPlayer> _engine = [];
   static const _engineFreqs = [40, 70, 110];
   bool _engineOn = false;
@@ -23,7 +26,10 @@ class SoundBackend {
   bool _starting = false;
   double _volume = 1;
 
-  bool get ready => _files.isNotEmpty;
+  /// Bump when a sound recipe changes, so phones re-render their cache.
+  static const _cacheVersion = 2;
+
+  bool get ready => _sfx.isNotEmpty;
 
   void unlock() {
     if (_starting) return;
@@ -33,23 +39,45 @@ class SoundBackend {
 
   Future<void> _init() async {
     try {
-      final dir = Directory('${(await getTemporaryDirectory()).path}/mopila_sfx');
+      await AudioPlayer.global.setAudioContext(
+        AudioContextConfig(focus: AudioContextConfigFocus.mixWithOthers).build(),
+      );
+    } catch (e) {
+      debugPrint('Audio context: $e');
+    }
+    try {
+      final dir = Directory('${(await getTemporaryDirectory()).path}/mopila_sfx_v$_cacheVersion');
       await dir.create(recursive: true);
+      final path = dir.path;
+      // Rendering is pure maths: keep it off the UI thread.
+      await Isolate.run(() {
+        for (final s in Sfx.values) {
+          final f = File('$path/${s.name}.wav');
+          if (!f.existsSync()) f.writeAsBytesSync(wav(render(s)));
+        }
+        for (final hz in _engineFreqs) {
+          final f = File('$path/engine_$hz.wav');
+          if (!f.existsSync()) f.writeAsBytesSync(wav(renderEngine(hz)));
+        }
+      });
+      final ready = <Sfx, List<AudioPlayer>>{};
       for (final s in Sfx.values) {
-        final f = File('${dir.path}/${s.name}.wav');
-        if (!f.existsSync()) await f.writeAsBytes(wav(render(s)));
-        _files[s] = f.path;
+        final players = <AudioPlayer>[];
+        for (var i = 0; i < 2; i++) {
+          final p = AudioPlayer();
+          await p.setPlayerMode(PlayerMode.lowLatency);
+          await p.setReleaseMode(ReleaseMode.stop);
+          await p.setSource(DeviceFileSource('$path/${s.name}.wav'));
+          players.add(p);
+        }
+        ready[s] = players;
       }
-      for (var i = 0; i < 5; i++) {
-        _pool.add(AudioPlayer()..setReleaseMode(ReleaseMode.stop));
-      }
+      _sfx.addAll(ready);
       for (final hz in _engineFreqs) {
-        final f = File('${dir.path}/engine_$hz.wav');
-        if (!f.existsSync()) await f.writeAsBytes(wav(renderEngine(hz)));
         final p = AudioPlayer();
         await p.setReleaseMode(ReleaseMode.loop);
         await p.setVolume(0);
-        await p.setSource(DeviceFileSource(f.path));
+        await p.setSource(DeviceFileSource('$path/engine_$hz.wav'));
         _engine.add(p);
       }
     } catch (e) {
@@ -57,7 +85,9 @@ class SoundBackend {
     }
     try {
       _tts = FlutterTts();
-      await _tts!.setSpeechRate(0.55);
+      await _tts!.setSpeechRate(0.5);
+      // Speech must not stop the engine and effects either.
+      await _tts!.setSharedInstance(true);
     } catch (e) {
       debugPrint('Speech unavailable: $e');
     }
@@ -66,12 +96,19 @@ class SoundBackend {
   void setVolume(double v) => _volume = v;
 
   void play(Sfx s, double volume) {
-    final path = _files[s];
-    if (path == null || _pool.isEmpty) return;
-    final p = _pool[_next++ % _pool.length];
-    unawaited(p.play(DeviceFileSource(path), volume: volume * _volume).catchError((Object e) {
-      debugPrint('Sound failed: $e');
-    }));
+    final players = _sfx[s];
+    if (players == null) return;
+    final i = _turn[s] = ((_turn[s] ?? 0) + 1) % players.length;
+    final p = players[i];
+    unawaited(() async {
+      try {
+        await p.stop();
+        await p.setVolume((volume * _volume).clamp(0.0, 1.0));
+        await p.resume();
+      } catch (e) {
+        debugPrint('Sound failed: $e');
+      }
+    }());
   }
 
   void engine({required double freq, required double level}) {
@@ -96,7 +133,7 @@ class SoundBackend {
       } else {
         w = i == _engine.length - 1 ? 1 : (1 - (freq - f) / (hi - f)).clamp(0.0, 1.0);
       }
-      unawaited(_engine[i].setVolume(w * level * 4 * _volume * _fade));
+      unawaited(_engine[i].setVolume((w * level * 12 * _volume * _fade).clamp(0.0, 1.0)));
     }
   }
 
@@ -110,6 +147,36 @@ class SoundBackend {
 
   String? _lang;
 
+  /// Male voices of the Android / iOS engines, best first (Google's
+  /// fr-fr-x-frb / frd and en-us-x-iom / iol are men; "-network" ones are
+  /// the natural neural voices).
+  static const _maleFr = ['fr-fr-x-frd-network', 'fr-fr-x-frb-network', 'fr-fr-x-frd', 'fr-fr-x-frb', 'thomas', 'nicolas', 'henri', 'male'];
+  static const _maleEn = ['en-us-x-iom-network', 'en-us-x-iol-network', 'en-us-x-iom', 'en-us-x-iol', 'en-gb-x-rjs', 'daniel', 'aaron', 'male'];
+
+  Future<void> _voice(FlutterTts tts, String lang) async {
+    try {
+      final all = ((await tts.getVoices) as List?) ?? const [];
+      final names = lang.startsWith('fr') ? _maleFr : _maleEn;
+      for (final want in names) {
+        for (final v in all) {
+          final m = (v as Map).cast<Object?, Object?>();
+          final name = '${m['name']}'.toLowerCase();
+          final locale = '${m['locale']}'.toLowerCase();
+          if (!locale.startsWith(lang.substring(0, 2))) continue;
+          if (name.contains(want) || (m['gender'] == 'male' && want == 'male')) {
+            await tts.setVoice({'name': '${m['name']}', 'locale': '${m['locale']}'});
+            await tts.setPitch(0.95);
+            return;
+          }
+        }
+      }
+      // No male voice on this phone: lower the default one.
+      await tts.setPitch(0.75);
+    } catch (e) {
+      debugPrint('Voice choice failed: $e');
+    }
+  }
+
   void speak(String text, {required bool french, required double volume}) {
     final tts = _tts;
     if (tts == null) return;
@@ -119,6 +186,7 @@ class SoundBackend {
         if (_lang != lang) {
           _lang = lang;
           await tts.setLanguage(lang);
+          await _voice(tts, lang);
         }
         await tts.setVolume(volume);
         await tts.speak(text);

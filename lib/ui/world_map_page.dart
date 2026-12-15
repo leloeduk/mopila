@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app_state.dart';
 import '../drive/city_exam.dart';
+import '../services/sound/sound.dart';
 import '../world/geo_data.dart';
 import '../world/regions.dart';
 import 'city_plan_page.dart';
@@ -11,8 +12,13 @@ import 'common.dart';
 import 'launch.dart';
 import 'trips_page.dart';
 
-/// Map of Congo-Brazzaville and DR Congo: cities (3D ones highlighted) and
-/// the national roads. Tap a city to choose it, open its plan or drive.
+/// Cities shown on the map: Congo-Brazzaville only for now (other countries
+/// will come later).
+List<CityInfo> get _mapCities => [for (final c in cities) if (c.country == Country.congo) c];
+
+/// Map of Congo-Brazzaville, drawn large, with its neighbours small and
+/// greyed around it: Congo cities (3D ones highlighted) and national roads.
+/// Tap a city to choose it, open its plan or drive.
 class WorldMapPage extends StatefulWidget {
   const WorldMapPage({super.key});
 
@@ -21,14 +27,9 @@ class WorldMapPage extends StatefulWidget {
 }
 
 class _WorldMapPageState extends State<WorldMapPage> {
+  /// Opens the city card; none at first so the whole country shows.
   CityInfo? _sel;
   final _tc = TransformationController();
-
-  @override
-  void initState() {
-    super.initState();
-    _sel = app.city;
-  }
 
   @override
   void dispose() {
@@ -42,7 +43,7 @@ class _WorldMapPageState extends State<WorldMapPage> {
       backgroundColor: const Color(0xFF0A1424),
       appBar: AppBar(
         backgroundColor: const Color(0xFF0B0F1A),
-        title: Text(app.tr('Carte : Congo et RDC', 'Map: Congo and DRC')),
+        title: Text(app.tr('Carte du Congo', 'Map of Congo')),
         actions: [
           IconButton(
             tooltip: app.tr('Routes nationales', 'National roads'),
@@ -81,21 +82,24 @@ class _WorldMapPageState extends State<WorldMapPage> {
     final scale = _tc.value.getMaxScaleOnAxis();
     CityInfo? best;
     var bd = 26.0 / scale;
-    for (final c in cities) {
+    for (final c in _mapCities) {
       final d = (proj.of(c.lon, c.lat) - at).distance;
       if (d < bd) {
         bd = d;
         best = c;
       }
     }
+    if (best != null) Sound.instance.ui(Sfx.select);
     setState(() => _sel = best);
   }
 }
 
 class _Projection {
   _Projection(Size size) {
-    const lon0 = 8.6, lon1 = 31.6, lat0 = -13.8, lat1 = 5.6;
-    final kx = math.cos(4 * math.pi / 180);
+    // Framed on Congo-Brazzaville (lon 11.1..18.7, lat -5.0..3.7); the
+    // neighbours only show around the edges.
+    const lon0 = 10.3, lon1 = 19.4, lat0 = -5.9, lat1 = 4.3;
+    final kx = math.cos(1 * math.pi / 180);
     final w = (lon1 - lon0) * kx, h = lat1 - lat0;
     scale = math.min(size.width / w, size.height / h) * 0.96;
     origin = Offset((size.width - w * scale) / 2, (size.height - h * scale) / 2 - 40);
@@ -134,21 +138,23 @@ class _WorldPainter extends CustomPainter {
       final k = e.key.split('_').first;
       final fill = switch (k) {
         'COG' => const Color(0xFF1B4D33),
-        'COD' => const Color(0xFF173E66),
         _ => const Color(0xFF1C2333),
       };
       final path = poly(e.value);
       c.drawPath(path, Paint()..color = fill);
-      c.drawPath(path, border..color = k == 'COG' || k == 'COD' ? Colors.white54 : Colors.white12);
+      c.drawPath(path, border..color = k == 'COG' ? Colors.white70 : Colors.white12);
     }
     // Country names.
+    _text(c, 'CONGO', p.of(15.6, 0.2), 18, Colors.white54, bold: true, spacing: 6);
+    // Neighbours: small labels, for context only.
     for (final (name, lon, lat) in [
-      ('CONGO', 14.6, -0.4),
-      (lang == Lang.fr ? 'RD CONGO' : 'DR CONGO', 23.5, -2.6),
-      ('GABON', 11.6, -0.9),
-      ('ANGOLA', 17.5, -11.8),
+      (lang == Lang.fr ? 'RD CONGO' : 'DR CONGO', 18.6, -3.2),
+      ('GABON', 11.2, -0.6),
+      (lang == Lang.fr ? 'CAMEROUN' : 'CAMEROON', 13.2, 3.4),
+      (lang == Lang.fr ? 'CENTRAFRIQUE' : 'C.A.R.', 17.4, 3.9),
+      ('ANGOLA', 12.3, -5.5),
     ]) {
-      _text(c, name, p.of(lon, lat), 12, Colors.white38, bold: true, spacing: 3);
+      _text(c, name, p.of(lon, lat), 9.5, Colors.white24, bold: true, spacing: 1.5);
     }
     // National roads.
     final road = Paint()
@@ -157,6 +163,7 @@ class _WorldPainter extends CustomPainter {
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
     for (final cor in corridors) {
+      if (cor.country != Country.congo) continue;
       for (var i = 0; i + 1 < cor.stops.length; i++) {
         final a = cor.stops[i], b = cor.stops[i + 1];
         final done = AppState.instance.tripDone(cor.id, i);
@@ -165,7 +172,7 @@ class _WorldPainter extends CustomPainter {
       }
     }
     // Cities.
-    for (final city in cities) {
+    for (final city in _mapCities) {
       final o = p.of(city.lon, city.lat);
       final selected = identical(city, sel);
       if (city.hasMap) {
@@ -320,12 +327,20 @@ class _CityCard extends StatelessWidget {
             ),
           if (roads.isNotEmpty) ...[
             const SizedBox(height: 8),
+            // Plain pills: the chips cut their label in half on this card.
             Wrap(
               spacing: 8,
+              runSpacing: 8,
               children: [
                 for (final r in roads)
-                  ActionChip(
-                    avatar: const Icon(Icons.alt_route, size: 18),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      minimumSize: const Size(0, 40),
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      textStyle: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                    ),
+                    icon: const Icon(Icons.alt_route, size: 18, color: Color(0xFFFFC107)),
                     label: Text(app.t(r.name)),
                     onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => TripsPage(focus: r.id))),
                   ),

@@ -30,6 +30,40 @@ class GlbModels {
   /// moto-taxi with its rider, bicycle with its rider.
   static Node? bus, truck, moto, bike, train;
 
+  /// The bicycle without its Blender rider (a still figure): a cyclist who
+  /// pedals ([PeopleKit.cyclist]) sits on it instead.
+  static Node? bikeFrame;
+
+  /// The two real lines of the Pointe-Noire–Brazzaville corridor, with their
+  /// liveries, from tool/blender/make_buses.py: Nzoko Transport (teal) and
+  /// Ocean du Nord (mint). Same rig as [bus], so either can stand in for it.
+  static Node? nzokoBus, oceanBus;
+
+  /// Both liveried coaches that loaded, in a stable order.
+  static List<Node> get coaches => [
+    ?nzokoBus,
+    ?oceanBus,
+  ];
+
+  /// The paysages of tool/blender/make_rn1.py (metres, foot at the origin,
+  /// front toward +Z): the three RN1 toll plazas, the Tour Nabemba, the
+  /// Corniche bridge and the two companies' bus stations.
+  static Node? peageLifoula, peageNgamandzambala, peageYie;
+
+  /// The plain toll plaza ("PÉAGE") at the way in and out of every town.
+  static Node? peageVille;
+  static Node? tourNabemba, pontCorniche, gareNzoko, gareOcean;
+
+  /// The toll plaza of a station name ("Péage de Lifoula"), or null.
+  static Node? peageOf(String place) {
+    final p = place.toLowerCase();
+    if (p.contains('lifoula')) return peageLifoula;
+    if (p.contains('ngamandzambala')) return peageNgamandzambala;
+    if (p.contains('yie')) return peageYie;
+    if (p.contains('péage') || p.contains('peage')) return peageVille ?? peageLifoula;
+    return null;
+  }
+
   /// Landmark buildings of the city centre, from the same script, put on
   /// the footprints of the tall OSM buildings (see [LandmarkFit]).
   static final Map<LandmarkFit, Node> landmarks = {};
@@ -46,6 +80,9 @@ class GlbModels {
       for (final n in [
         'taxi_berline_pointe_noire', 'foula_foula_pointe_noire', 'gare_cfco', 'palmier', 'lampadaire', //
         'obelisque', 'bus_ligne', 'camion_conteneur', 'moto_taxi', 'velo', 'train_cfco', 'voiture_auto_ecole',
+        'bus_nzoko', 'bus_ocean',
+        'peage', 'peage_ngamandzambala', 'peage_yie', 'tour_nabemba', 'pont_corniche',
+        'gare_nzoko', 'gare_ocean', 'peage_ville',
         for (final f in fits) f.file,
       ])
         _try('$m$n.glb'),
@@ -60,10 +97,21 @@ class GlbModels {
     truck = got[7];
     moto = got[8];
     bike = got[9];
+    if (bike != null) bikeFrame = without(bike!, const {'peau', 'chemise_jaune', 'pantalon'});
     train = got[10];
     schoolCar = got[11];
+    nzokoBus = got[12];
+    oceanBus = got[13];
+    peageLifoula = got[14];
+    peageNgamandzambala = got[15];
+    peageYie = got[16];
+    tourNabemba = got[17];
+    pontCorniche = got[18];
+    gareNzoko = got[19];
+    gareOcean = got[20];
+    peageVille = got[21];
     for (var i = 0; i < fits.length; i++) {
-      final n = got[12 + i];
+      final n = got[22 + i];
       if (n != null) landmarks[fits[i]] = n;
     }
     if (palm != null) {
@@ -85,6 +133,27 @@ class GlbModels {
         if (mat is PhysicallyBasedMaterial && mat.emissiveFactor.xyz.length > 0.01) lampGlow = mat;
       }
     }
+  }
+
+  /// A copy of [n] without the primitives whose material is named in
+  /// [materials] (the original keeps them).
+  static Node without(Node n, Set<String> materials) {
+    final copy = n.clone();
+    void walk(Node x) {
+      final m = x.mesh;
+      if (m != null) {
+        x.mesh = Mesh.primitives(primitives: [
+          for (final p in m.primitives)
+            if (!materials.contains(p.material.name)) MeshPrimitive(p.geometry, p.material),
+        ]);
+      }
+      for (final c in x.children) {
+        walk(c);
+      }
+    }
+
+    walk(copy);
+    return copy;
   }
 
   /// Every mesh primitive under [n]. The Blender props are exported with

@@ -3,14 +3,17 @@ import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 
 import '../app_state.dart';
 import '../firebase_options.dart';
+import 'agences.dart';
 import 'cloud.dart';
+import 'membership.dart';
 import 'web_env/web_env.dart';
 
-/// Sign-in with Firebase (email/password and Google). When Firebase is not
-/// configured the app keeps working with a local guest profile.
+/// Sign-in with a Google account (Firebase). Playing needs an account and
+/// the terms of use accepted: there is no guest mode any more.
 class AuthService extends ChangeNotifier {
   AuthService._();
   static final AuthService instance = AuthService._();
@@ -22,9 +25,14 @@ class AuthService extends ChangeNotifier {
   StreamSubscription<User?>? _sub;
 
   bool get signedIn => user != null;
+  bool get _supportsNativeGoogleSignIn =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
 
-  /// The login screen was answered (signed in, or "continue as guest").
-  bool get decided => signedIn || AppState.instance.flag('guest_chosen');
+  /// The player may enter the game: signed in with Google and the terms of
+  /// use accepted.
+  bool get decided => signedIn && AppState.instance.termsAccepted;
 
   /// Error from a redirect sign-in that came back to the app, to show once.
   String? pendingError;
@@ -40,13 +48,18 @@ class AuthService extends ChangeNotifier {
     final o = DefaultFirebaseOptions.currentPlatform;
     if (!kIsWeb || !isIosWeb) return o;
     final host = Uri.base.host;
-    final hosted = host == '${o.projectId}.web.app' || host == '${o.projectId}.firebaseapp.com';
+    final hosted =
+        host == '${o.projectId}.web.app' ||
+        host == '${o.projectId}.firebaseapp.com';
     return hosted ? o.copyWith(authDomain: host) : o;
   }
 
   Future<void> init() async {
     try {
       await Firebase.initializeApp(options: _options);
+      if (_supportsNativeGoogleSignIn) {
+        await GoogleSignIn.instance.initialize();
+      }
       available = true;
     } catch (e) {
       debugPrint('Firebase disabled: $e');
@@ -71,6 +84,7 @@ class AuthService extends ChangeNotifier {
         await _onSignedIn(u);
       } else {
         CloudSync.instance.stop();
+        Membership.instance.clear();
         AppState.instance.switchProfile('guest');
       }
       notifyListeners();
@@ -82,10 +96,16 @@ class AuthService extends ChangeNotifier {
     final guest = app.guestProfile;
     app.switchProfile(u.uid, name: u.displayName ?? u.email?.split('@').first);
     await CloudSync.instance.start(u.uid, carryOver: guest);
+    await Membership.instance.load(u.uid);
+    // Stations placed by the admins: never hold up the start for them.
+    unawaited(AgenceService.instance.load());
   }
 
   /// Runs [action]; returns an error message to show, or null on success.
-  Future<String?> _run(Future<void> Function() action, [String tag = 'email']) async {
+  Future<String?> _run(
+    Future<void> Function() action, [
+    String tag = 'email',
+  ]) async {
     if (busy) return null;
     busy = true;
     busyWith = tag;
@@ -93,6 +113,14 @@ class AuthService extends ChangeNotifier {
     try {
       await action();
       return null;
+    } on GoogleSignInException catch (e) {
+      if (e.code == GoogleSignInExceptionCode.canceled) {
+        return AppState.instance.tr('Connexion annulée.', 'Sign-in cancelled.');
+      }
+      return AppState.instance.tr(
+        'La connexion Google n’a pas pu démarrer. Vérifie la configuration de l’application.',
+        'Google sign-in could not start. Check the app configuration.',
+      );
     } on FirebaseAuthException catch (e) {
       return _message(e.code);
     } catch (e) {
@@ -105,23 +133,38 @@ class AuthService extends ChangeNotifier {
   }
 
   Future<String?> signIn(String email, String password) => _run(() async {
-    await FirebaseAuth.instance.signInWithEmailAndPassword(email: email.trim(), password: password);
+    await FirebaseAuth.instance.signInWithEmailAndPassword(
+      email: email.trim(),
+      password: password,
+    );
   });
 
-  Future<String?> register(String name, String email, String password) => _run(() async {
-    final c = await FirebaseAuth.instance.createUserWithEmailAndPassword(email: email.trim(), password: password);
-    await c.user?.updateDisplayName(name.trim());
-    AppState.instance.setName(name);
-  });
+  Future<String?> register(String name, String email, String password) =>
+      _run(() async {
+        final c = await FirebaseAuth.instance.createUserWithEmailAndPassword(
+          email: email.trim(),
+          password: password,
+        );
+        await c.user?.updateDisplayName(name.trim());
+        AppState.instance.setName(name);
+      });
 
   Future<String?> google() => _run(() async {
+    final auth = FirebaseAuth.instance;
     final p = GoogleAuthProvider()
       ..addScope('email')
       ..setCustomParameters({'prompt': 'select_account'});
-    final auth = FirebaseAuth.instance;
+    if (_supportsNativeGoogleSignIn) {
+      final googleUser = await GoogleSignIn.instance.authenticate();
+      final idToken = googleUser.authentication.idToken;
+      if (idToken == null) {
+        throw FirebaseAuthException(code: 'internal-error');
+      }
+      final credential = GoogleAuthProvider.credential(idToken: idToken);
+      await auth.signInWithCredential(credential);
+      return;
+    }
     if (!kIsWeb) {
-      // Android (and iOS if built natively): Google account picker in a
-      // secure browser tab, handled by the Firebase SDK.
       await auth.signInWithProvider(p);
       return;
     }
@@ -134,7 +177,8 @@ class AuthService extends ChangeNotifier {
       await auth.signInWithPopup(p);
     } on FirebaseAuthException catch (e) {
       // Popup blocked or unsupported (in-app browsers, some PWAs): redirect.
-      if (e.code == 'popup-blocked' || e.code == 'operation-not-supported-in-this-environment') {
+      if (e.code == 'popup-blocked' ||
+          e.code == 'operation-not-supported-in-this-environment') {
         await auth.signInWithRedirect(p);
       } else {
         rethrow;
@@ -146,40 +190,73 @@ class AuthService extends ChangeNotifier {
     await FirebaseAuth.instance.sendPasswordResetEmail(email: email.trim());
   });
 
-  void continueAsGuest() {
-    AppState.instance.setFlag('guest_chosen', true);
+  /// Accepts the terms of use (the login screen asks first).
+  void acceptTerms() {
+    AppState.instance.acceptTerms();
     notifyListeners();
   }
 
   Future<void> signOut() async {
-    AppState.instance.setFlag('guest_chosen', false);
     if (available) await FirebaseAuth.instance.signOut();
     notifyListeners();
   }
 
-  /// Shows the login screen again (from a guest session).
+  /// Shows the login screen (signs out if needed).
   void showLogin() {
-    AppState.instance.setFlag('guest_chosen', false);
-    notifyListeners();
+    if (signedIn) {
+      signOut();
+    } else {
+      notifyListeners();
+    }
   }
 
   String _message(String code) {
     final a = AppState.instance;
     return switch (code) {
-      'invalid-email' => a.tr('Adresse e-mail invalide.', 'Invalid email address.'),
-      'user-not-found' || 'wrong-password' || 'invalid-credential' =>
-        a.tr('E-mail ou mot de passe incorrect.', 'Wrong email or password.'),
-      'email-already-in-use' => a.tr('Un compte existe déjà avec cet e-mail.', 'An account already uses this email.'),
-      'weak-password' => a.tr('Mot de passe trop faible (6 caractères minimum).', 'Password too weak (6 characters minimum).'),
-      'network-request-failed' => a.tr('Pas de connexion Internet.', 'No Internet connection.'),
-      'popup-closed-by-user' || 'cancelled-popup-request' => a.tr('Connexion annulée.', 'Sign-in cancelled.'),
-      'operation-not-allowed' || 'configuration-not-found' || 'admin-restricted-operation' => a.tr(
-        "La connexion en ligne n'est pas encore activée sur le serveur. Joue sans compte en attendant : ta progression sera reprise.",
-        'Online sign-in is not enabled on the server yet. Play without an account for now: your progress will carry over.'),
-      'internal-error' => a.tr('Le serveur de connexion ne répond pas correctement. Réessaie.', 'The sign-in server failed. Try again.'),
-      'unauthorized-domain' => a.tr('Ce site n\'est pas autorisé pour la connexion.', 'This site is not authorised for sign-in.'),
-      'web-context-canceled' || 'canceled' => a.tr('Connexion annulée.', 'Sign-in cancelled.'),
-      'too-many-requests' => a.tr('Trop d\'essais, réessaie plus tard.', 'Too many attempts, try later.'),
+      'invalid-email' => a.tr(
+        'Adresse e-mail invalide.',
+        'Invalid email address.',
+      ),
+      'user-not-found' || 'wrong-password' || 'invalid-credential' => a.tr(
+        'E-mail ou mot de passe incorrect.',
+        'Wrong email or password.',
+      ),
+      'email-already-in-use' => a.tr(
+        'Un compte existe déjà avec cet e-mail.',
+        'An account already uses this email.',
+      ),
+      'weak-password' => a.tr(
+        'Mot de passe trop faible (6 caractères minimum).',
+        'Password too weak (6 characters minimum).',
+      ),
+      'network-request-failed' => a.tr(
+        'Pas de connexion Internet.',
+        'No Internet connection.',
+      ),
+      'popup-closed-by-user' || 'cancelled-popup-request' => a.tr(
+        'Connexion annulée.',
+        'Sign-in cancelled.',
+      ),
+      'operation-not-allowed' ||
+      'configuration-not-found' ||
+      'admin-restricted-operation' => a.tr(
+        "La connexion Google n'est pas encore activée sur le serveur. Réessaie plus tard.",
+        'Google sign-in is not enabled on the server yet. Try again later.',
+      ),
+      'internal-error' => a.tr(
+        'Le serveur de connexion ne répond pas correctement. Réessaie.',
+        'The sign-in server failed. Try again.',
+      ),
+      'unauthorized-domain' => a.tr(
+        'Ce site n\'est pas autorisé pour la connexion.',
+        'This site is not authorised for sign-in.',
+      ),
+      'web-context-canceled' ||
+      'canceled' => a.tr('Connexion annulée.', 'Sign-in cancelled.'),
+      'too-many-requests' => a.tr(
+        'Trop d\'essais, réessaie plus tard.',
+        'Too many attempts, try later.',
+      ),
       _ => a.tr('Connexion impossible ($code).', 'Could not sign in ($code).'),
     };
   }

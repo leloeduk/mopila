@@ -21,6 +21,8 @@ import bpy, math
 from kit import BUILD, Builder, box, disc_cyl, export, image, material, prism, recenter, rect, render_preview, tube, wheel
 
 argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+only = next((a[5:] for a in argv if a.startswith("only:")), None)
+preview_args = [a for a in argv if not a.startswith("only:")]
 bpy.ops.wm.read_factory_settings(use_empty=True)
 DIMS = {}
 
@@ -28,7 +30,8 @@ DIMS = {}
 def done(B, name, mats, file):
     ob = B.build(name, mats)
     DIMS[file] = recenter(ob)
-    export([ob], file, "monuments")
+    if only is None or file == only:
+        export([ob], file, "monuments")
     return ob
 
 
@@ -230,6 +233,6 @@ train = done(B, "train_cfco", [M_LOCO, M_LOCO2, M_WAG, M_DARK, M_WIN], "train_cf
 for f, (w, d, h) in DIMS.items():
     print(f"[dims] {f}: largeur {w:.1f} m, profondeur {d:.1f} m, hauteur {h:.1f} m")
 
-if argv:
-    render_preview(argv[0], [(hotel, (-60, 0, 0)), (turq, (0, 0, 0)), (mairie, (55, 0, 0)), (train, (0, -40, 0))],
+if preview_args:
+    render_preview(preview_args[0], [(hotel, (-60, 0, 0)), (turq, (0, 0, 0)), (mairie, (55, 0, 0)), (train, (0, -40, 0))],
                    (0, -150, 60), (0, 0, 12), size=(1600, 800), lens=30)

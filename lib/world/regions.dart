@@ -17,6 +17,14 @@ enum Country {
 
   /// Default limits in km/h: built-up areas and national roads.
   final int townLimit, roadLimit;
+
+  /// Countries offered in the game. The DR Congo is set aside for now (its
+  /// cities, roads and maps stay in the code, ready to come back).
+  static const showRdc = false;
+  bool get enabled => this == congo || showRdc;
+
+  /// The countries offered in the game.
+  static List<Country> get shown => [for (final c in values) if (c.enabled) c];
 }
 
 /// A city of the map. [hasMap] cities have a 3D street map built from
@@ -32,7 +40,8 @@ class CityInfo {
   String get asset => 'assets/city/$id.json';
 }
 
-const cities = <CityInfo>[
+/// Every city known to the game, shown or not (see [cities]).
+const allCities = <CityInfo>[
   // ---- Congo-Brazzaville
   CityInfo('pointe_noire', 'Pointe-Noire', Country.congo, -4.778, 11.866,
       L('Centre-ville, gare, front de mer.', 'Downtown, station, seafront.'), hasMap: true),
@@ -63,6 +72,9 @@ const cities = <CityInfo>[
   CityInfo('goma', 'Goma', Country.rdc, -1.679, 29.222, L('Nord-Kivu.', 'North Kivu.')),
   CityInfo('bukavu', 'Bukavu', Country.rdc, -2.508, 28.861, L('Sud-Kivu.', 'South Kivu.')),
 ];
+
+/// The cities offered in the game (the countries [Country.enabled]).
+final cities = [for (final c in allCities) if (c.country.enabled) c];
 
 CityInfo cityById(String id) => cities.firstWhere((c) => c.id == id, orElse: () => cities.first);
 
@@ -97,7 +109,8 @@ class Corridor {
   }
 }
 
-const corridors = <Corridor>[
+/// Every national road known to the game (see [corridors]).
+const allCorridors = <Corridor>[
   Corridor('rn1_cg', L('RN1 : Pointe-Noire → Brazzaville', 'RN1: Pointe-Noire → Brazzaville'), Country.congo, [
     Waypoint('Pointe-Noire', -4.778, 11.866),
     Waypoint('Hinda', -4.570, 12.050),
@@ -118,6 +131,34 @@ const corridors = <Corridor>[
     Waypoint('Makoua', -0.005, 15.625, forest: true),
     Waypoint('Ouesso', 1.614, 16.051, forest: true),
   ]),
+  Corridor('cote_cg', L('Côte : Pointe-Noire → Loango → Madingo-Kayes', 'Coast: Pointe-Noire → Loango → Madingo-Kayes'), Country.congo, [
+    Waypoint('Pointe-Noire', -4.778, 11.866),
+    Waypoint('Loango', -4.655, 11.807),
+    Waypoint('Diosso', -4.580, 11.833),
+    Waypoint('Madingo-Kayes', -4.160, 11.310, forest: true),
+  ]),
+  Corridor('niari_cg', L('Niari : Dolisie → Makabana → Mossendjo', 'Niari: Dolisie → Makabana → Mossendjo'), Country.congo, [
+    Waypoint('Dolisie', -4.199, 12.667),
+    Waypoint('Kimongo', -4.010, 12.580),
+    Waypoint('Makabana', -3.480, 12.600, forest: true),
+    Waypoint('Mossendjo', -2.950, 12.730, forest: true),
+  ]),
+  Corridor('lekoumou_cg', L('Lékoumou : Nkayi → Sibiti', 'Lékoumou: Nkayi → Sibiti'), Country.congo, [
+    Waypoint('Nkayi', -4.183, 13.287),
+    Waypoint('Mouyondzi', -3.990, 13.930),
+    Waypoint('Sibiti', -3.680, 13.350, forest: true),
+  ]),
+  Corridor('plateaux_cg', L('Plateaux : Brazzaville → Ngo → Djambala', 'Plateaux: Brazzaville → Ngo → Djambala'), Country.congo, [
+    Waypoint('Brazzaville', -4.266, 15.283),
+    Waypoint('Odziba', -3.570, 15.480),
+    Waypoint('Ngo', -2.480, 15.750),
+    Waypoint('Djambala', -2.540, 14.750),
+  ]),
+  Corridor('cuvette_cg', L('Cuvette-Ouest : Owando → Ewo → Kellé', 'Cuvette-Ouest: Owando → Ewo → Kellé'), Country.congo, [
+    Waypoint('Owando', -0.482, 15.900),
+    Waypoint('Ewo', -0.877, 14.820, forest: true),
+    Waypoint('Kellé', -0.065, 14.500, forest: true),
+  ]),
   Corridor('rn1_cd', L('RN1 : Kinshasa → Matadi → Boma', 'RN1: Kinshasa → Matadi → Boma'), Country.rdc, [
     Waypoint('Kinshasa', -4.325, 15.322),
     Waypoint('Kasangulu', -4.590, 15.170),
@@ -133,6 +174,9 @@ const corridors = <Corridor>[
     Waypoint('Kolwezi', -10.716, 25.472),
   ]),
 ];
+
+/// The national roads offered in the game.
+final corridors = [for (final c in allCorridors) if (c.country.enabled) c];
 
 double haversineKm(double lat1, double lon1, double lat2, double lon2) {
   const r = 6371.0;

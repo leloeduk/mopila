@@ -6,7 +6,7 @@ import 'code_page.dart';
 import 'common.dart';
 
 /// The highway-code course: pick a licence category (A motorbike, B car,
-/// C heavy goods, D bus), then pass its series of 20 questions one after
+/// C heavy goods, D bus), then pass its series of 10 questions one after
 /// the other; the 40-question mock exam closes the course.
 class CodeCoursePage extends StatefulWidget {
   const CodeCoursePage({super.key, this.initial = LicenceCategory.b});
@@ -57,12 +57,14 @@ class _CodeCoursePageState extends State<CodeCoursePage> {
                 const SizedBox(height: 14),
                 _Header(cat: c, done: done, total: series.length),
                 const SizedBox(height: 14),
-                for (var i = 0; i < series.length; i++)
+                for (var i = 0; i < series.length; i++) ...[
+                  if (i % LicenceCategory.stageSize == 0) _StageHeader(cat: c, stage: LicenceCategory.stageOf(i)),
                   _SeriesTile(
                     cat: c,
                     index: i,
                     onTap: c.unlocked(app, i) ? () => _open(CodePage(category: c, series: i)) : null,
                   ),
+                ],
                 const SizedBox(height: 6),
                 _ExamTile(cat: c, onTap: c.examUnlocked(app) ? () => _open(CodePage(category: c)) : null),
                 const SizedBox(height: 10),
@@ -160,6 +162,55 @@ class _Header extends StatelessWidget {
       ],
     ),
   );
+}
+
+/// "Étape 2 · Apprenti": a stage of the course (a few series), with its
+/// progress and its reward.
+class _StageHeader extends StatelessWidget {
+  const _StageHeader({required this.cat, required this.stage});
+  final LicenceCategory cat;
+  final int stage;
+
+  @override
+  Widget build(BuildContext context) {
+    final from = stage * LicenceCategory.stageSize;
+    final to = (from + LicenceCategory.stageSize).clamp(0, cat.series.length);
+    var done = 0;
+    for (var i = from; i < to; i++) {
+      if (cat.passed(app, i)) done++;
+    }
+    final complete = done == to - from;
+    final open = cat.unlocked(app, from);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(2, 12, 2, 10),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: complete ? Duo.yellow : (open ? cat.color : Duo.line),
+              borderRadius: BorderRadius.circular(99),
+            ),
+            child: Text(
+              '${app.tr('ÉTAPE', 'STAGE')} ${stage + 1}',
+              style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12, color: complete ? Colors.black : Colors.white, letterSpacing: 0.8),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(app.t(LicenceCategory.stageName(stage)),
+                style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: Colors.white)),
+          ),
+          Text(complete ? '🏅' : '$done/${to - from}',
+              style: TextStyle(fontWeight: FontWeight.w800, color: complete ? Duo.yellow : Duo.sub, fontSize: complete ? 20 : 13)),
+          if (!complete) ...[
+            const SizedBox(width: 6),
+            Text('+120 XP', style: TextStyle(fontWeight: FontWeight.w800, color: Duo.yellow.withValues(alpha: open ? 1 : .5), fontSize: 12)),
+          ],
+        ],
+      ),
+    );
+  }
 }
 
 class _SeriesTile extends StatelessWidget {

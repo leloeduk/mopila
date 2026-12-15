@@ -75,11 +75,23 @@ final achievements = <Achievement>[
       (p) => p.stat('pro_ok') >= 5),
   Achievement('student', '📚', const L('Bon élève', 'Good student'), const L('Terminer 5 leçons du cours', 'Finish 5 course lessons'),
       (p) => p.stat('lesson_done') >= 5),
-  Achievement('two_congos', '🤝', const L('Deux rives', 'Both banks'),
+  if (Country.showRdc) Achievement('two_congos', '🤝', const L('Deux rives', 'Both banks'),
       const L('Conduire à Brazzaville et à Kinshasa', 'Drive in Brazzaville and in Kinshasa'),
       (p) => p.stat('city_brazzaville') >= 1 && p.stat('city_kinshasa') >= 1),
   Achievement('streak7', '🔥', const L('Une semaine de feu', 'On fire'), const L('Série de 7 jours', '7-day streak'),
       (p) => p.bestStreak >= 7),
+  Achievement('stage1', '🥉', const L('Première étape', 'First stage'), const L('Terminer une étape du code', 'Complete a code stage'),
+      (p) => p.stat('code_stage') >= 1),
+  Achievement('stage3', '🥈', const L('Trois étapes', 'Three stages'), const L('Terminer 3 étapes du code', 'Complete 3 code stages'),
+      (p) => p.stat('code_stage') >= 3),
+  Achievement('stage6', '🥇', const L('Expert du code', 'Code expert'), const L('Terminer 6 étapes du code', 'Complete 6 code stages'),
+      (p) => p.stat('code_stage') >= 6),
+  Achievement('perfect10', '🎯', const L('Dix sur dix', 'Ten out of ten'), const L('Une série parfaite (10/10)', 'A perfect series (10/10)'),
+      (p) => p.stat('series_perfect') >= 1),
+  Achievement('streak30', '🌋', const L('Un mois de feu', 'A month on fire'), const L('Série de 30 jours', '30-day streak'),
+      (p) => p.bestStreak >= 30),
+  Achievement('series25', '📗', const L('Marathon du code', 'Code marathon'), const L('Réussir 25 séries', 'Pass 25 series'),
+      (p) => p.stat('series_passed') >= 25),
   Achievement('lvl5', '⭐', const L('Conducteur confirmé', 'Seasoned driver'), const L('Atteindre le niveau 5', 'Reach level 5'),
       (p) => levelOf(p.xp) >= 5),
 ];
@@ -122,6 +134,8 @@ class Challenge {
 
 const challengePool = <Challenge>[
   Challenge('code10', L('Réponds juste à 10 questions du code', 'Answer 10 code questions correctly'), 'code_correct', 10),
+  Challenge('series1', L('Réussis une série de 10 questions', 'Pass a 10-question series'), 'series_passed', 1),
+  Challenge('series2', L('Réussis 2 séries de 10 questions', 'Pass two 10-question series'), 'series_passed', 2),
   Challenge('exam1', L('Passe un examen blanc du code', 'Take a mock code exam'), 'code_exam', 1),
   Challenge('practice1', L('Termine une révision par thème', 'Finish a topic practice'), 'practice_done', 1),
   Challenge('km2', L('Roule 2 km en ville', 'Drive 2 km in town'), 'meters', 2000),
@@ -292,6 +306,39 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  // ------------------------------------------------------------ access
+
+  /// Role of the account ('user' or 'admin') and its plan ('free' or
+  /// 'pro'), from Firestore (see services/membership.dart).
+  String role = 'user', plan = 'free';
+  bool get isAdmin => role == 'admin';
+
+  /// Pro advantages: +50 % XP, every code series open at once, exclusive
+  /// paints in the garage, the PRO badge. Only from a paid pack (one month
+  /// or one year): being admin no longer makes an account Pro.
+  bool get isPro => plan == 'pro' || plan == 'ecole';
+
+  /// Driving-school plan: Pro, plus the school space (its pupils' results).
+  bool get isEcole => plan == 'ecole';
+
+  /// "Gratuit", "Pro" or "Auto-école", for the profile.
+  L get planLabel => plan == 'ecole' ? const L('Auto-école', 'Driving school') : plan == 'pro' ? const L('Pro', 'Pro') : const L('Gratuit', 'Free');
+
+  void setAccess({required String role, required String plan}) {
+    this.role = role;
+    this.plan = plan;
+    notifyListeners();
+  }
+
+  /// The terms of use were accepted on this device (needed before playing).
+  bool get termsAccepted => flag('terms_v1');
+  void acceptTerms() {
+    setFlag('terms_v1', true);
+    profile.stats['terms_v1'] = clock().millisecondsSinceEpoch ~/ 86400000;
+    save();
+    notifyListeners();
+  }
+
   /// Sound options (engine, road events, voice), shared by every profile.
   final SoundSettings sound = SoundSettings();
 
@@ -389,7 +436,8 @@ class AppState extends ChangeNotifier {
   }
 
   /// A stage is open once every stage before it is passed.
-  bool unlocked(Stage s) => Stage.values.takeWhile((x) => x != s).every((x) => passed[x]!);
+  /// Admins open every step (to test the whole game).
+  bool unlocked(Stage s) => isAdmin || Stage.values.takeWhile((x) => x != s).every((x) => passed[x]!);
 
   Future<void> load({String profile = 'guest'}) async {
     try {
@@ -397,6 +445,8 @@ class AppState extends ChangeNotifier {
       final p = _prefs!;
       lang = p.getString('lang') == 'en' ? Lang.en : Lang.fr;
       cityId = p.getString('city') ?? 'pointe_noire';
+      // A city set aside (DR Congo for now) falls back to Pointe-Noire.
+      if (!cities.any((c) => c.id == cityId)) cityId = 'pointe_noire';
       sound
         ..on = p.getBool('snd_on') ?? true
         ..engine = p.getBool('snd_engine') ?? true
@@ -407,6 +457,7 @@ class AppState extends ChangeNotifier {
       // Phones default to fast graphics (no shadows / ambient occlusion).
       highQuality = p.getBool('hq') ??
           (!kIsWeb && defaultTargetPlatform != TargetPlatform.android && defaultTargetPlatform != TargetPlatform.iOS);
+      tiltSteer = p.getBool('tilt') ?? false;
       vehicleKind = p.getString('vehicle') ?? 'car';
       carColor = p.getInt('car_color') ?? 0;
     } catch (_) {
@@ -482,6 +533,16 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Steer by tilting the phone like a steering wheel instead of the left
+  /// and right buttons.
+  bool tiltSteer = false;
+
+  void toggleTilt() {
+    tiltSteer = !tiltSteer;
+    _prefs?.setBool('tilt', tiltSteer);
+    notifyListeners();
+  }
+
   void toggleQuality() {
     highQuality = !highQuality;
     _prefs?.setBool('hq', highQuality);
@@ -545,7 +606,7 @@ class AppState extends ChangeNotifier {
     event('trip_legs');
     event('trip_km', km.round());
     addXp(first ? 80 : 20, L('Étape de voyage terminée', 'Road trip leg done'));
-    final c = corridors.firstWhere((c) => c.id == corridor);
+    final c = allCorridors.firstWhere((c) => c.id == corridor);
     if (List.generate(c.stops.length - 1, (i) => profile.stat('trip_${corridor}_$i') > 0).every((d) => d) &&
         profile.stat('trip_${corridor}_all') == 0) {
       event('trip_${corridor}_all');
@@ -575,6 +636,8 @@ class AppState extends ChangeNotifier {
   void addXp(int amount, [L? why]) {
     if (amount <= 0) return;
     final before = level;
+    // Pro: +50 % XP.
+    if (isPro) amount = (amount * 1.5).round();
     profile.xp += amount;
     if (why != null) rewards.add(Reward('✨', why, xp: amount));
     if (level > before) {

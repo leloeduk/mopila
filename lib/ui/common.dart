@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 
 import '../app_state.dart';
+import '../services/sound/sound.dart';
 import '../world/regions.dart';
 
 const brandBlue = Color(0xFF1155B5);
@@ -193,6 +194,7 @@ class _ChunkyButtonState extends State<ChunkyButton> {
             ? (_) {
                 setState(() => _down = false);
                 HapticFeedback.selectionClick();
+                Sound.instance.ui();
                 widget.onTap!();
               }
             : null,
@@ -251,6 +253,7 @@ class ChunkyCard extends StatelessWidget {
             ? null
             : () {
                 HapticFeedback.selectionClick();
+                Sound.instance.ui();
                 onTap!();
               },
         child: Padding(padding: padding, child: child),

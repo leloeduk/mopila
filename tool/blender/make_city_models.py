@@ -24,6 +24,8 @@ from kit import (BUILD, TEXTURES, Builder, box, disc_cyl, export, image, materia
                  render_preview, sphere, tube, wheel)
 
 argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+only = next((a[5:] for a in argv if a.startswith("only:")), None)
+preview_args = [a for a in argv if not a.startswith("only:")]
 bpy.ops.wm.read_factory_settings(use_empty=True)
 rng = random.Random(11)
 DIMS = {}
@@ -32,7 +34,8 @@ DIMS = {}
 def done(B, name, mats, file):
     ob = B.build(name, mats)
     DIMS[file] = recenter(ob)
-    export([ob], file, "ville")
+    if only is None or file == only:
+        export([ob], file, "ville")
     return ob
 
 
@@ -90,8 +93,8 @@ def container_fill(u, v):
 
 
 T_OFFICE = image("t_bureaux", 64, 64, office_fill, os.path.join(BUILD, "bureaux.png"))
-T_MAYOMBE = image("t_mayombe", 64, 64, mayombe_fill, os.path.join(BUILD, "mayombe.png"))
-T_MOTIF = image("t_motif", 64, 64, motif_fill, os.path.join(BUILD, "motif.png"))
+T_MAYOMBE = image("t_mayombe", 256, 256, mayombe_fill, os.path.join(BUILD, "mayombe.png"))
+T_MOTIF = image("t_motif", 256, 256, motif_fill, os.path.join(BUILD, "motif.png"))
 T_BLUE = image("t_verre_bleu", 32, 64, glass_fill((0.12, 0.36, 0.72)), os.path.join(BUILD, "verre_bleu.png"))
 T_GREEN = image("t_verre_vert", 32, 64, glass_fill((0.1, 0.42, 0.33)), os.path.join(BUILD, "verre_vert.png"))
 T_CONT = image("t_conteneur", 16, 8, container_fill, os.path.join(BUILD, "conteneur.png"))
@@ -162,6 +165,16 @@ for f in range(FL):                                            # balcons du pign
     for y in (-4.5, 3.5):
         box(B, W / 2 + 0.7, y, zb, 1.4, 3.6, 0.18, 6)
         box(B, W / 2 + 1.35, y, zb + 0.18, 0.1, 3.6, 1.0, 6)
+# Balcons repetes sur la facade principale, visibles sur la reference.
+# Les dalles restent dans l'emprise existante pour conserver le gabarit runtime.
+for f in range(FL):
+    zb = GF + f * FH
+    for bay in range(7):
+        x = -9.0 + bay * 3.0
+        box(B, x, -7.72, zb, 2.65, 0.46, 0.16, 6)
+        box(B, x, -7.94, zb + 0.48, 2.65, 0.045, 0.74, 6)
+        for post_x in (x - 1.25, x, x + 1.25):
+            box(B, post_x, -7.94, zb + 0.48, 0.045, 0.045, 0.74, 4)
 box(B, 2, 1, top + 1.2, 7, 6, 3.2, 6)                         # machinerie d'ascenseur
 tube(B, [(6, 3, top + 1.2), (6, 3, top + 12)], [0.35, 0.1], 6, 4)
 prism(B, rect(-W / 2 - 6, 2, 12, 11), 0, 9.5, 0, roof_mat=3, u_m=3.2, v_m=FH, v0=0.2)   # annexe basse
@@ -313,15 +326,15 @@ for k, (x, y, h) in DIMS.items():
     print(f"[ville] {k}: largeur {x:.2f} m, longueur/profondeur {y:.2f} m, hauteur {h:.2f} m")
 
 # ================================================================== aperçus (facultatifs)
-if len(argv) >= 1:
+if len(preview_args) >= 1:
     for o in (bus, truck, moto, velo):
         o.hide_render = True
-    render_preview(argv[0], [(courbe, (-85, 10, 0)), (mayombe, (-25, 0, 0)), (bleue, (22, 0, 0)), (vert, (65, 0, 0))],
+    render_preview(preview_args[0], [(courbe, (-85, 10, 0)), (mayombe, (-25, 0, 0)), (bleue, (22, 0, 0)), (vert, (65, 0, 0))],
                    (-5, -150, 35), (-5, 0, 18))
-if len(argv) >= 2:
+if len(preview_args) >= 2:
     for o in (courbe, mayombe, bleue, vert):
         o.hide_render = True
     for o in (bus, truck, moto, velo):
         o.hide_render = False
-    render_preview(argv[1], [(bus, (-9, 0, 0)), (truck, (-3, 3, 0)), (moto, (2.5, -4, 0)), (velo, (4.5, -4, 0))],
+    render_preview(preview_args[1], [(bus, (-9, 0, 0)), (truck, (-3, 3, 0)), (moto, (2.5, -4, 0)), (velo, (4.5, -4, 0))],
                    (12, -18, 4.5), (-2, 0, 1.4))

@@ -41,8 +41,12 @@ def material(name, color, rough=0.8, metal=0.0, tex=None, alpha_tex=False, emit=
     b.inputs["Roughness"].default_value = rough
     b.inputs["Metallic"].default_value = metal
     if emit:
-        b.inputs["Emission Color"].default_value = (*emit, 1)
-        b.inputs["Emission Strength"].default_value = 1.0
+        emission = b.inputs.get("Emission Color") or b.inputs.get("Emission")
+        if emission is not None:
+            emission.default_value = (*emit, 1)
+        strength = b.inputs.get("Emission Strength")
+        if strength is not None:
+            strength.default_value = 1.0
     if tex:
         t = nt.nodes.new("ShaderNodeTexImage")
         t.image = tex

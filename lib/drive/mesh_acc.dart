@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'package:flutter_scene/scene.dart';
 import 'package:vector_math/vector_math.dart' as vm;
 
+import 'ground.dart';
+
 /// Growable float buffer.
 class _F {
   Float32List data = Float32List(1024);
@@ -25,6 +27,10 @@ class _F {
 /// Winding: the front face of triangle (p, q, r) is the side that
 /// `(q - p) x (r - p)` points to, matching the engine's built-in primitives.
 class MeshAcc {
+  /// [ground]: world-space geometry laid on the ground (roads, areas,
+  /// buildings): every vertex is raised by the ground height (Ground.at).
+  MeshAcc({this.ground = false});
+  final bool ground;
   final _p = _F(), _n = _F(), _uv = _F(), _c = _F();
   final List<int> _i = [];
   double _r = 1, _g = 1, _b = 1, _a = 1;
@@ -50,6 +56,7 @@ class MeshAcc {
     double v = 0,
   ]) {
     final i = vertexCount;
+    if (ground && !Ground.flat) y += Ground.at(x, z);
     _p
       ..add(x)
       ..add(y)
@@ -124,6 +131,50 @@ class MeshAcc {
     for (var i = 0; i < segments; i++) {
       triUp(centre, first + i, first + (i + 1) % segments);
     }
+  }
+
+  /// Vertical quad from [a] to [b] (ground positions) between heights [y0]
+  /// and [y1], facing [n] (x, z); both faces when [twoSided].
+  void wall(vm.Vector2 a, vm.Vector2 b, double y0, double y1, double nx, double nz, {bool twoSided = false}) {
+    final i0 = vert(a.x, y0, a.y, nx, 0, nz, 0, 1);
+    final i1 = vert(b.x, y0, b.y, nx, 0, nz, 1, 1);
+    final i2 = vert(b.x, y1, b.y, nx, 0, nz, 1, 0);
+    final i3 = vert(a.x, y1, a.y, nx, 0, nz, 0, 0);
+    // tri(i0, i1, i2) faces (-tz, tx) horizontally (t = b - a): keep that
+    // winding when it agrees with n, else reverse it.
+    final tx = b.x - a.x, tz = b.y - a.y;
+    final agrees = -tz * nx + tx * nz > 0;
+    if (agrees || twoSided) {
+      tri(i0, i1, i2);
+      tri(i0, i2, i3);
+    }
+    if (!agrees || twoSided) {
+      tri(i0, i2, i1);
+      tri(i0, i3, i2);
+    }
+  }
+
+  /// Box of [w] (along [dir]) by [d] (across) from height [y0] to [y1],
+  /// centred on [c]: four walls and a top.
+  void box(vm.Vector2 c, vm.Vector2 dir, double w, double d, double y0, double y1) {
+    final n = vm.Vector2(dir.y, -dir.x);
+    final hw = dir * (w / 2), hd = n * (d / 2);
+    final p = [c - hw - hd, c + hw - hd, c + hw + hd, c - hw + hd];
+    final ns = [-n, dir, n, -dir];
+    for (var i = 0; i < 4; i++) {
+      wall(p[i], p[(i + 1) % 4], y0, y1, ns[i].x, ns[i].y);
+    }
+    flatQuad(p[0], p[1], p[2], p[3], y1);
+  }
+
+  /// Upright prism with [sides] faces (a tank, a pillar) of radius [r].
+  void prism(vm.Vector2 c, double r, double y0, double y1, {int sides = 8}) {
+    for (var i = 0; i < sides; i++) {
+      final a0 = i / sides * 6.283185307, a1 = (i + 1) / sides * 6.283185307;
+      final am = (a0 + a1) / 2;
+      wall(c + vm.Vector2(math.cos(a0), math.sin(a0)) * r, c + vm.Vector2(math.cos(a1), math.sin(a1)) * r, y0, y1, math.cos(am), math.sin(am));
+    }
+    disc(c, r, y1, segments: sides);
   }
 
   MeshGeometry? build() {

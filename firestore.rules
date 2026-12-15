@@ -1,9 +1,12 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    // An admin: members/{uid}.role == 'admin', or the older admins/{uid}.
     function isAdmin() {
       return request.auth != null
-        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+        && (exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+          || (exists(/databases/$(database)/documents/members/$(request.auth.uid))
+            && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.role == 'admin'));
     }
     // Full progress: only its owner reads and writes it.
     match /users/{uid} {
@@ -36,7 +39,55 @@ service cloud.firestore {
         && request.resource.data.points >= resource.data.points
         && request.resource.data.points <= resource.data.points + 120;
     }
+    // Role and plan of each account: { role: 'user' | 'admin', plan: 'free' | 'pro' }.
+    // The owner reads their own; only an admin writes (a player can never
+    // make themself Pro or admin).
+    match /members/{uid} {
+      allow read: if request.auth != null && (request.auth.uid == uid || isAdmin());
+      allow write: if isAdmin()
+        && (!('role' in request.resource.data) || request.resource.data.role in ['user', 'admin'])
+        && (!('plan' in request.resource.data) || request.resource.data.plan in ['free', 'pro', 'ecole']);
+    }
+    // Pro payments (OpenPay): created and settled only by the Cloud
+    // Functions (admin SDK); a player reads their own orders.
+    match /payments/{id} {
+      allow read: if request.auth != null && (resource.data.uid == request.auth.uid || isAdmin());
+      allow write: if false;
+    }
+    // "Signaler un problème": a signed-in player writes a report (never
+    // reads it back); only admins read and close them.
+    match /reports/{id} {
+      allow create: if request.auth != null
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.kind in ['bug', 'idee', 'contenu', 'paiement', 'autre']
+        && request.resource.data.message is string
+        && request.resource.data.message.size() >= 5
+        && request.resource.data.message.size() <= 2000
+        && request.resource.data.keys().hasOnly(['uid', 'kind', 'message', 'email', 'version', 'platform', 'at', 'status']);
+      allow read, update, delete: if isAdmin();
+    }
+    // Public app settings (prices, latest version): everyone reads, an admin writes.
+    match /app_config/{doc} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
     // Moderators, added by hand in the Firebase console (admins/{uid}).
+    // Coach stations placed in the 3D cities by an administrator (where
+    // OpenStreetMap has none): every player reads them, only an admin
+    // places or moves one.
+    match /agences/{id} {
+      allow read: if true;
+      allow write: if isAdmin()
+        && request.resource.data.brand in ['nzoko', 'ocean']
+        && request.resource.data.city is string
+        && request.resource.data.city.size() <= 40
+        && request.resource.data.x is number
+        && request.resource.data.z is number
+        && request.resource.data.fx is number
+        && request.resource.data.fz is number
+        && id == request.resource.data.city + '_' + request.resource.data.brand;
+      allow delete: if isAdmin();
+    }
     match /admins/{uid} {
       allow read: if request.auth != null && request.auth.uid == uid;
     }

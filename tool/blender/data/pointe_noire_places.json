@@ -1,0 +1,101 @@
+[
+  {
+    "id": "PN001",
+    "name": "Gare de Pointe-Noire (CFCO)",
+    "category": "historique",
+    "area": "Centre-ville",
+    "difficulty": "facile",
+    "image_page": "https://commons.wikimedia.org/wiki/File:Gare_de_Pointe-Noire_(19913391200).jpg",
+    "download_page": "https://commons.wikimedia.org/wiki/Special:Redirect/file/Gare_de_Pointe-Noire_(19913391200).jpg",
+    "license": "À vérifier sur la page du fichier avant redistribution",
+    "note": "Photographie de la gare; vérifier l'attribution et la licence affichées sur Commons."
+  },
+  {
+    "id": "PN002",
+    "name": "Gare de Pointe-Noire (vue historique, 1947)",
+    "category": "historique",
+    "area": "Centre-ville",
+    "difficulty": "moyen",
+    "image_page": "https://commons.wikimedia.org/wiki/File:Gare_de_Pointe_Noire.jpeg",
+    "download_page": "https://commons.wikimedia.org/wiki/Special:Redirect/file/Gare_de_Pointe_Noire.jpeg",
+    "license": "Licence Art Libre (selon la page Commons)",
+    "note": "Carte postale ancienne; l'auteur original est indiqué comme inconnu."
+  },
+  {
+    "id": "PN003",
+    "name": "Rue de Pointe-Noire – photo 01",
+    "category": "rue / paysage urbain",
+    "area": "Centre-ville (coordonnées Commons à vérifier)",
+    "difficulty": "difficile",
+    "image_page": "https://commons.wikimedia.org/wiki/File:Wikim%C3%A9dia_R%C3%A9publique_du_Congo_-_Pointe_Noire._01.jpg",
+    "download_page": "https://commons.wikimedia.org/wiki/Special:Redirect/file/Wikim%C3%A9dia_R%C3%A9publique_du_Congo_-_Pointe_Noire._01.jpg",
+    "license": "CC BY 4.0",
+    "note": "Photo de rue; auteur ArnoBOUJIKA. Ne pas attribuer à un bâtiment précis sans vérification visuelle."
+  },
+  {
+    "id": "PN004",
+    "name": "Rue de Pointe-Noire – photo 05",
+    "category": "rue / paysage urbain",
+    "area": "Centre-ville (coordonnées Commons à vérifier)",
+    "difficulty": "difficile",
+    "image_page": "https://commons.wikimedia.org/wiki/File:Wikim%C3%A9dia_R%C3%A9publique_du_Congo_-_Pointe_Noire._05.jpg",
+    "download_page": "https://commons.wikimedia.org/wiki/Special:Redirect/file/Wikim%C3%A9dia_R%C3%A9publique_du_Congo_-_Pointe_Noire._05.jpg",
+    "license": "CC BY 4.0",
+    "note": "Photo de rue; auteur ArnoBOUJIKA. Ne pas attribuer à un bâtiment précis sans vérification visuelle."
+  },
+  {
+    "id": "PN005",
+    "name": "Place de Pointe-Noire – case typique",
+    "category": "architecture / place",
+    "area": "Pointe-Noire (place à identifier)",
+    "difficulty": "difficile",
+    "image_page": "https://commons.wikimedia.org/wiki/File:Case_typique_de_la_place_de_Pointe-Noire.JPG",
+    "download_page": "https://commons.wikimedia.org/wiki/Special:Redirect/file/Case_typique_de_la_place_de_Pointe-Noire.JPG",
+    "license": "Vérifier la licence exacte sur Commons",
+    "note": "L'image est décrite comme une case typique sur la place principale; ce n'est pas un bâtiment administratif identifié."
+  },
+  {
+    "id": "PN006",
+    "name": "Pointe-Noire downtown – boulevard Charles-de-Gaulle",
+    "category": "paysage urbain",
+    "area": "Centre-ville",
+    "difficulty": "moyen",
+    "image_page": "https://commons.wikimedia.org/wiki/File:Pointe-Noire_downtown.jpg",
+    "download_page": "https://commons.wikimedia.org/wiki/Special:Redirect/file/Pointe-Noire_downtown.jpg",
+    "license": "À vérifier sur la page Commons",
+    "note": "Vue générale du centre-ville; ne pas l'utiliser comme photo d'un bâtiment individuel."
+  },
+  {
+    "id": "PN007",
+    "name": "Pointe-Noire – collage de plusieurs vues",
+    "category": "panorama / collage",
+    "area": "Plusieurs secteurs",
+    "difficulty": "facile",
+    "image_page": "https://commons.wikimedia.org/wiki/File:Pointe-Noire_Congo.png",
+    "download_page": "https://commons.wikimedia.org/wiki/Special:Redirect/file/Pointe-Noire_Congo.png",
+    "license": "CC BY 2.0",
+    "note": "Collage contenant notamment la gare, le boulevard Charles-de-Gaulle et Notre-Dame; à utiliser comme référence, pas comme photo-question individuelle."
+  },
+  {
+    "id": "PN008",
+    "name": "Mémorial de Mâ Loango – mairie centrale",
+    "category": "monument / mémorial",
+    "area": "Mairie centrale",
+    "difficulty": "moyen",
+    "image_page": "https://commons.wikimedia.org/wiki/File:Photo_M%C3%A9morial_de_M%C3%A2_Loango_de_la_Mairie_Centrale_de_Pointe-Noire.jpg",
+    "download_page": "https://commons.wikimedia.org/wiki/Special:Redirect/file/Photo_M%C3%A9morial_de_M%C3%A2_Loango_de_la_Mairie_Centrale_de_Pointe-Noire.jpg",
+    "license": "CC0 1.0",
+    "note": "Photo prise au mémorial de Mâ Loango de la mairie centrale; auteur Maryleine."
+  },
+  {
+    "id": "PN009",
+    "name": "Rond-point Lumumba",
+    "category": "espace public",
+    "area": "Centre-ville",
+    "difficulty": "moyen",
+    "image_page": "https://commons.wikimedia.org/wiki/File:Rond_point_Lumumba.jpg",
+    "download_page": "https://commons.wikimedia.org/wiki/Special:Redirect/file/Rond_point_Lumumba.jpg",
+    "license": "À vérifier sur la page Commons",
+    "note": "Le fichier apparaît dans la catégorie Pointe-Noire; vérifier la licence et la vue exacte avant usage."
+  }
+]

@@ -5,6 +5,7 @@ import 'package:vector_math/vector_math.dart' as vm;
 
 import '../game/builders.dart';
 import 'city_map.dart';
+import 'ground.dart';
 import 'city_world.dart';
 import 'drive_game.dart';
 import 'glb_models.dart';
@@ -26,6 +27,9 @@ class AiCar {
   final Vehicle v;
   final double halfLength;
   final String kind;
+
+  /// Half the body's width (m).
+  double get halfWidth => switch (kind) { 'moto' || 'bike' => 0.5, 'bus' || 'truck' => 1.3, _ => 0.95 };
   bool active = false;
   final List<vm.Vector2> path = [];
   final List<double> cum = [];
@@ -37,6 +41,16 @@ class AiCar {
   int signal = 0;
   double stuck = 0;
   Node get node => v.root;
+
+  /// A cyclist's legs, turned as the bike rolls.
+  Pedaler? pedal;
+
+  /// Police patrols: the light bar (flashing while [siren]).
+  PhysicallyBasedMaterial? red, blue;
+  bool siren = false;
+
+  /// Two-wheelers lean into the bends (radians), from the turn rate.
+  double lean = 0, lastHeading = 0;
 
   /// Node this car will reach next, and its distance.
   Gate? get nextGate {
@@ -77,7 +91,10 @@ class AiCar {
 /// City traffic: cars follow lanes on the OSM graph, obey lights and signs,
 /// keep their distance and yield at junctions.
 class Traffic {
-  Traffic(this.game, this.world, {this.taxi, this.highway = false, this.people});
+  Traffic(this.game, this.world, {this.taxi, this.highway = false, this.people, this.density = 1});
+
+  /// People crossing the road right now: every vehicle stops for them.
+  List<vm.Vector2> Function()? crossers;
   final DriveGame game;
   final CityWorld world;
 
@@ -89,6 +106,10 @@ class Traffic {
 
   /// Puts a driver behind the wheel of every vehicle.
   final PeopleKit? people;
+
+  /// How busy the streets are: 1 normal, 2 busy, 2.5+ rush hour (traffic
+  /// jams at the lights and on the avenues).
+  final double density;
   CityMap get map => world.map;
   final List<AiCar> cars = [];
   final _rng = math.Random(21);
@@ -137,7 +158,7 @@ class Traffic {
     // The generated taxi and foula-foula wear Pointe-Noire's colours.
     final pointeNoire = taxi == null || taxi == 'pointe_noire';
     // Phones get a lighter street: fewer cars to draw and simulate.
-    final k = GameAssets.mobile && !game.app.highQuality ? 0.6 : 1.0;
+    final k = (GameAssets.mobile && !game.app.highQuality ? 0.5 : 1.0) * density;
     int n(int v) => math.max(1, (v * k).round());
     for (var i = 0; i < n(highway ? 2 : 9); i++) {
       final sign = Node()
@@ -172,23 +193,59 @@ class Traffic {
         add(TruckModel(a, palette[(i * 2 + 3) % palette.length]), 4.1, 'truck');
       }
     }
-    // Intercity coaches (white with blue and red stripes).
-    if (GlbModels.bus != null) {
-      for (var i = 0; i < n(highway ? 3 : 2); i++) {
-        add(GlbVehicle(a, GlbModels.bus!, GlbFit.bus), GlbFit.bus.halfLength, 'bus');
-      }
+    // Intercity coaches: the two real lines of the Pointe-Noire–Brazzaville
+    // corridor (Nzoko Transport, Ocean du Nord) when their models loaded, the
+    // plain white-and-blue coach otherwise.
+    final coaches = GlbModels.coaches;
+    for (var i = 0; i < n(highway ? 3 : 2); i++) {
+      final model = coaches.isEmpty ? GlbModels.bus : coaches[i % coaches.length];
+      if (model == null) break;
+      add(GlbVehicle(a, model, GlbFit.bus), GlbFit.bus.halfLength, 'bus');
     }
     for (var i = 0; i < n(5); i++) {
       final glb = i.isEven ? GlbModels.moto : null;
       if (glb != null) {
         add(GlbVehicle(a, glb, GlbFit.moto), GlbFit.moto.halfLength, 'moto');
       } else {
-        add(MotoModel(a, palette[(i + 1) % palette.length], shirts[i % shirts.length]), 1.0, 'moto');
+        add(MotoModel(a, palette[(i + 1) % palette.length], shirts[i % shirts.length], rider: people?.rider(0.82, -0.15)), 1.0, 'moto');
+      }
+    }
+    // Police patrols in town (white, blue roof and band, light bar): one
+    // of them answering a call, lights flashing.
+    if (!highway) {
+      for (var i = 0; i < n(2); i++) {
+        final v = CarModel(a, GameAssets.carPaint(vm.Vector3(0.92, 0.93, 0.95)), roofPaint: GameAssets.carPaint(vm.Vector3(0.05, 0.16, 0.45)));
+        final red = PhysicallyBasedMaterial()
+          ..baseColorFactor = vm.Vector4(0.9, 0.05, 0.05, 1)
+          ..emissiveFactor = vm.Vector4(0, 0, 0, 1);
+        final blue = PhysicallyBasedMaterial()
+          ..baseColorFactor = vm.Vector4(0.05, 0.2, 0.95, 1)
+          ..emissiveFactor = vm.Vector4(0, 0, 0, 1);
+        final bar = CuboidGeometry(vm.Vector3(0.55, 0.14, 0.26));
+        v.root
+          ..add(Node(mesh: Mesh(bar, red))..position = vm.Vector3(0.3, 1.55, -0.2))
+          ..add(Node(mesh: Mesh(bar, blue))..position = vm.Vector3(-0.3, 1.55, -0.2))
+          ..add(Node(mesh: Mesh(CuboidGeometry(vm.Vector3(1.86, 0.16, 3.2)), blue))..position = vm.Vector3(0, 0.78, 0));
+        add(v, 2.3, 'police');
+        cars.last
+          ..red = red
+          ..blue = blue
+          ..siren = i == 0;
       }
     }
     if (GlbModels.bike != null && !highway) {
       for (var i = 0; i < n(3); i++) {
-        add(GlbVehicle(a, GlbModels.bike!, GlbFit.bike), GlbFit.bike.halfLength, 'bike');
+        // The bike without its still figure, and a cyclist who pedals.
+        final kit = people, frame = GlbModels.bikeFrame;
+        if (kit != null && frame != null) {
+          final v = GlbVehicle(a, frame, GlbFit.bike);
+          final rig = Pedaler();
+          v.root.add(kit.cyclist(0.95, -0.2, rig));
+          add(v, GlbFit.bike.halfLength, 'bike');
+          cars.last.pedal = rig;
+        } else {
+          add(GlbVehicle(a, GlbModels.bike!, GlbFit.bike), GlbFit.bike.halfLength, 'bike');
+        }
       }
     }
   }
@@ -266,6 +323,14 @@ class Traffic {
     return true;
   }
 
+  /// Whether [q] is in front of the player (within the camera's view).
+  bool _inView(vm.Vector2 q) {
+    final d = q - game.pos;
+    final dist = d.length;
+    if (dist < 1) return true;
+    return d.dot(game.forward) > dist * 0.25 && dist < 360;
+  }
+
   bool _spawn(AiCar c) {
     final p = game.pos;
     // Only the streets around the car (a whole city has tens of thousands).
@@ -274,11 +339,16 @@ class Traffic {
         if (e.drivable && e.length >= 25) e,
     ];
     if (near.isEmpty) return false;
-    for (var tries = 0; tries < 12; tries++) {
+    // Busy streets: cars also start closer, and queue on the main roads.
+    final minD = density >= 1.6 ? 40.0 : 70.0;
+    for (var tries = 0; tries < 16; tries++) {
       final e = near[_rng.nextInt(near.length)];
+      if (density >= 1.6 && e.rank < 2 && _rng.nextDouble() < 0.6) continue;
       final mid = e.at(e.length / 2);
       final d = (mid - p).length;
-      if (d < 70 || d > 260) continue;
+      if (d < minD || d > 260) continue;
+      // Never pop up right in front of the player.
+      if (d < 200 && _inView(mid)) continue;
       var from = _rng.nextBool() ? e.a : e.b;
       if (!map.canDrive(e, from)) from = e.a;
       final lane = _lane(e, from);
@@ -326,10 +396,15 @@ class Traffic {
     }
     for (final c in cars) {
       if (!c.active) {
-        if (active < cars.length && _rng.nextDouble() < dt * 2 && _spawn(c)) active++;
+        if (active < cars.length && _rng.nextDouble() < dt * 2 * density && _spawn(c)) active++;
         continue;
       }
-      if ((c.pos - p).length > 330 || c.stuck > 40) {
+      // Vehicles leave only where the player cannot see them go: far
+      // away, or behind. A stuck one in plain sight just waits (it used to
+      // vanish in front of the player).
+      final far = (c.pos - p).length;
+      final hidden = !_inView(c.pos) || far > 420;
+      if ((far > 330 && hidden) || (c.stuck > 40 && hidden && far > 60)) {
         c.active = false;
         c.node.visible = false;
         continue;
@@ -391,7 +466,31 @@ class Traffic {
       if (!o.active || identical(o, c)) continue;
       consider(o.pos, o.halfLength, o.speed, o.forward);
     }
-    consider(game.pos, game.halfLength, game.speed, game.forward);
+    // The player gets a wide berth: every part of their body (front, middle,
+    // rear) counts, with a wider margin to the side, and whatever their
+    // direction (crossing a junction, reversing, stopped across the lane).
+    // The traffic must never run into the learner.
+    final pf = game.forward;
+    for (final k in [-0.8, 0.0, 0.8]) {
+      final o = game.pos + pf * (game.halfLength * k);
+      final d = o - c.pos;
+      final along = d.dot(f);
+      if (along <= 0 || along > 50) continue;
+      final pp = c._at(c.s + along);
+      final off = (o - pp).length;
+      if (off > game.halfWidth + c.halfWidth + 1.6) continue;
+      final gap = along - c.halfLength - 0.6;
+      if (gap < best) {
+        best = gap;
+        bs = math.max(0.0, game.speed * pf.dot(f));
+      }
+    }
+    final people = crossers?.call();
+    if (people != null) {
+      for (final p in people) {
+        consider(p, 1.2, 0, f);
+      }
+    }
     if (look < best) {
       best = look;
       bs = 0;
@@ -527,10 +626,30 @@ class Traffic {
       ..setBrake(acc < -0.6 || c.speed < 0.5)
       ..setIndicators(signal < 0 && blink, signal > 0 && blink);
     c.spin += c.speed * dt / 0.36;
+    c.pedal?.roll(c.speed * dt);
+    if (c.red != null) {
+      final on = c.siren && (t * 4).floor().isEven;
+      final off = c.siren && !on;
+      c.red!.emissiveFactor = on ? vm.Vector4(3, 0.1, 0.1, 1) : vm.Vector4(0, 0, 0, 1);
+      c.blue!.emissiveFactor = off ? vm.Vector4(0.1, 0.3, 3, 1) : vm.Vector4(0, 0, 0, 1);
+    }
     c.v.setWheelSpin(c.spin);
-    c.node
-      ..position = vm.Vector3(c.pos.x, 0, c.pos.y)
-      ..rotation = vm.Quaternion.axisAngle(vm.Vector3(0, 1, 0), c.heading);
+    Ground.pose(c.node, c.pos, c.heading, reach: math.max(1.0, c.halfLength * 0.8));
+    if (c.kind == 'moto' || c.kind == 'bike') {
+      var dh = c.heading - c.lastHeading;
+      while (dh > math.pi) {
+        dh -= 2 * math.pi;
+      }
+      while (dh < -math.pi) {
+        dh += 2 * math.pi;
+      }
+      final rate = dt > 0 ? dh / dt : 0.0;
+      // Lateral acceleration v·ω over g: the lean of a real rider.
+      final target = math.atan(c.speed * rate / 9.81).clamp(-0.5, 0.5);
+      c.lean += (target - c.lean) * math.min(1.0, dt * 5);
+      c.node.rotation = c.node.rotation * vm.Quaternion.axisAngle(vm.Vector3(0, 0, 1), -c.lean);
+    }
+    c.lastHeading = c.heading;
   }
 
   /// First car whose body overlaps the player's, if any.
@@ -551,6 +670,50 @@ class Traffic {
       }
     }
     return null;
+  }
+
+  /// Whether [c] ran into the player (the player was ahead of it, in its
+  /// way) rather than the player into it.
+  bool atFault(AiCar c) {
+    final d = game.pos - c.pos;
+    final ahead = d.dot(c.forward) > c.halfLength * 0.3;
+    final closing = c.speed - game.speed * game.forward.dot(c.forward);
+    return ahead && (closing > 0.3 || game.speed.abs() < 0.5);
+  }
+
+  /// Moves [c] back along its way, out of the player's body, and holds it.
+  void backOff(AiCar c) {
+    c.speed = 0;
+    for (var i = 0; i < 12 && hitPlayer() == c; i++) {
+      c.s = math.max(0, c.s - 0.5);
+      final np = c._at(c.s);
+      c.pos = np;
+    }
+    c.stuck = 0;
+  }
+
+  /// Pushes the player's vehicle out of [c]'s body (solid collision).
+  void separate(AiCar c) {
+    final f = c.forward;
+    final half = math.max(0.0, c.halfLength - 1);
+    final k = (half / 2).ceil();
+    final r = switch (c.kind) { 'moto' || 'bike' => 0.5, 'bus' || 'truck' => 1.3, _ => 0.95 };
+    for (var pass = 0; pass < 3; pass++) {
+      var moved = false;
+      for (var i = -k; i <= k; i++) {
+        final q = c.pos + f * (k == 0 ? 0.0 : half * i / k);
+        for (final pc in game.bodyCircles) {
+          final d = pc - q;
+          final dist = d.length;
+          final min = game.bodyRadius + r;
+          if (dist >= min) continue;
+          final dir = dist > 1e-4 ? d / dist : vm.Vector2(f.y, -f.x);
+          game.pos += dir * (min - dist + 0.02);
+          moved = true;
+        }
+      }
+      if (!moved) break;
+    }
   }
 
   /// A vehicle other than the player near [centre] heading into it.

@@ -47,6 +47,13 @@ dependencies:
   path_provider: ^2.1.6
   file_picker: ^13.4.1
   image: ^4.13.1
+  cloud_functions: ^7.1.0
+  share_lelo: ^0.1.2
+  url_launcher: ^6.3.3
+  package_info_plus: ^10.2.2
+  google_sign_in: ^7.2.0
+  firebase_messaging: ^17.2.0
+  sensors_plus: ^7.1.1
 
 dev_dependencies:
   flutter_test:
@@ -69,6 +76,7 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   assets:
+    - assets/mopila.png
     - assets/city/
     - assets/city/pointe_noire/
     - assets/textures/

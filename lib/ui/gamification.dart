@@ -1,3 +1,4 @@
+import 'subscribe_page.dart';
 import 'dart:async';
 import 'dart:collection';
 
@@ -6,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../app_state.dart';
 import '../services/auth.dart';
 import '../services/cloud.dart';
+import '../services/sound/sound.dart';
 import 'common.dart';
 
 /// Material icon for each emoji id (emoji fonts are not bundled on the web,
@@ -68,6 +70,8 @@ class _RewardOverlayState extends State<RewardOverlay> {
     if (!mounted) return;
     setState(() => _current = _queue.isEmpty ? null : _queue.removeFirst());
     if (_current != null) {
+      // Each reward toast gets its jingle (a fanfare for the big ones).
+      Sound.instance.ui(_current!.big ? Sfx.pass : Sfx.success);
       _timer = Timer(Duration(milliseconds: _current!.big ? 2800 : 1600), _next);
     }
   }
@@ -382,7 +386,13 @@ class ProfilePage extends StatelessWidget {
                         children: [
                           Text(p.name.isEmpty ? app.tr('Invité', 'Guest') : p.name,
                               style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
-                          Text(app.t(levelTitle(app.level)), style: const TextStyle(color: Colors.amber)),
+                          Row(
+                            children: [
+                              Flexible(child: Text(app.t(levelTitle(app.level)), style: const TextStyle(color: Colors.amber))),
+                              const SizedBox(width: 8),
+                              const PlanChip(),
+                            ],
+                          ),
                           Text(
                             auth.signedIn
                                 ? (auth.user!.email ?? '')
@@ -412,6 +422,8 @@ class ProfilePage extends StatelessWidget {
                     _Stat('🛑', '${p.stat('stop_ok')}', app.tr('STOP parfaits', 'perfect stops')),
                   ],
                 ),
+                const SizedBox(height: 16),
+                const _PlanCard(),
                 const SizedBox(height: 20),
                 Text(app.tr('Badges', 'Badges'), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
                 const SizedBox(height: 8),
@@ -630,6 +642,91 @@ class _LeaderboardPageState extends State<LeaderboardPage> {
                   },
                 ),
         ),
+      ),
+    );
+  }
+}
+
+
+/// "GRATUIT", "PRO" or "AUTO-ÉCOLE" next to the player's name.
+class PlanChip extends StatelessWidget {
+  const PlanChip({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppState.instance;
+    final c = app.isPro ? const Color(0xFFFBDE4A) : const Color(0xFF2A3F5F);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(99)),
+      child: Text(app.t(app.planLabel).toUpperCase(),
+          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: 0.8, color: app.isPro ? Colors.black : Colors.white)),
+    );
+  }
+}
+
+/// The plan and what it gives.
+class _PlanCard extends StatelessWidget {
+  const _PlanCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppState.instance;
+    final perks = [
+      (Icons.check_circle, app.tr('Tout le jeu : code, plateau, ville, voyages, missions', 'The whole game: code, yard, city, trips, missions'), true),
+      (Icons.bolt, app.tr('+50 % d\'XP sur tout', '+50% XP on everything'), app.isPro),
+      (Icons.lock_open, app.tr('Toutes les séries du code ouvertes', 'Every code series open'), app.isPro),
+      (Icons.palette, app.tr('Peintures exclusives au garage', 'Exclusive paints in the garage'), app.isPro),
+      if (app.isAdmin) (Icons.admin_panel_settings, app.tr('Admin : toutes les étapes et la modération', 'Admin: every step and moderation'), true),
+    ];
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFF131A2B),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: app.isPro ? const Color(0xFFFBDE4A) : Colors.white24, width: 1.5),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(app.tr('Formule', 'Plan'), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: Colors.white)),
+              const SizedBox(width: 8),
+              const PlanChip(),
+            ],
+          ),
+          const SizedBox(height: 8),
+          for (final (icon, text, on) in perks)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 3),
+              child: Row(
+                children: [
+                  Icon(on ? icon : Icons.lock_outline, size: 18, color: on ? const Color(0xFF2EE6A6) : Colors.white38),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(text, style: TextStyle(color: on ? Colors.white : Colors.white54, fontSize: 13.5))),
+                ],
+              ),
+            ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              style: FilledButton.styleFrom(backgroundColor: const Color(0xFFFBDE4A), foregroundColor: Colors.black),
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const SubscribePage())),
+              icon: const Icon(Icons.workspace_premium_rounded),
+              label: Text(app.isPro
+                  ? app.tr('Prolonger mon offre', 'Extend my plan')
+                  : app.tr('Passer Pro · Auto-école', 'Go Pro · Driving school')),
+            ),
+          ),
+          if (!app.isPro)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(app.tr('Le jeu reste gratuit et complet. Pro ajoute des avantages.', 'The game stays free and complete. Pro adds advantages.'),
+                  style: const TextStyle(color: Colors.white60, fontSize: 12)),
+            ),
+        ],
       ),
     );
   }

@@ -52,3 +52,6 @@ app.*.map.json
 
 # Raw OpenStreetMap downloads (re-fetched by tool/fetch_city.py)
 /tool/osm/*.osm.json
+
+# Cloud Functions
+functions/node_modules/

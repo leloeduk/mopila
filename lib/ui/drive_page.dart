@@ -1,16 +1,19 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/gestures.dart' show PointerDeviceKind, PointerScrollEvent;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:flutter_scene/scene.dart' hide Material;
 import 'package:material_ui/material_ui.dart';
+import 'package:sensors_plus/sensors_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:vector_math/vector_math.dart' as vm;
 
 import '../drive/city_exam.dart';
 import '../drive/drive_game.dart';
 import '../game/builders.dart' show GameAssets;
+import 'ads_page.dart';
 import 'common.dart';
 import 'licence_page.dart';
 import 'drive_map_page.dart';
@@ -18,6 +21,8 @@ import 'competition_page.dart';
 import 'music_page.dart';
 import 'sound_settings.dart';
 import '../services/music/music.dart';
+import '../services/agences.dart';
+import '../services/auth.dart';
 import '../services/competition.dart';
 import '../services/sound/sound.dart';
 
@@ -39,9 +44,40 @@ class _DrivePageState extends State<DrivePage> {
   /// finger touches the screen. A computer drives with the keyboard.
   bool _touch = GameAssets.mobile;
 
+  /// Phone tilt (accelerometer) while "steer by tilting" is on.
+  StreamSubscription<AccelerometerEvent>? _tiltSub;
+  double _tiltSmooth = 0;
+
+  /// Starts or stops reading the tilt to match the setting.
+  void _syncTilt() {
+    final want = app.tiltSteer && GameAssets.mobile && !kIsWeb;
+    if (want && _tiltSub == null) {
+      _tiltSub = accelerometerEventStream(samplingPeriod: SensorInterval.gameInterval).listen(
+        (e) {
+          // Held in landscape, gravity lies along the phone's x axis; turning
+          // the phone like a wheel moves it toward y. Clockwise = right, on
+          // either landscape side.
+          final side = e.x >= 0 ? 1.0 : -1.0;
+          final angle = math.atan2(e.y * side, e.x.abs());
+          // Full lock at about 26 degrees, a small dead zone in the middle.
+          var v = angle / 0.45;
+          v = v.abs() < 0.06 ? 0 : (v - 0.06 * v.sign) / 0.94;
+          _tiltSmooth += (v.clamp(-1.0, 1.0) - _tiltSmooth) * 0.35;
+          _game.tilt = _tiltSmooth;
+        },
+        onError: (Object e) => debugPrint('Tilt unavailable: $e'),
+      );
+    } else if (!want && _tiltSub != null) {
+      unawaited(_tiltSub!.cancel());
+      _tiltSub = null;
+      _game.tilt = null;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    app.addListener(_syncTilt);
     final q = Uri.base.queryParameters;
     final tod = switch (q['time']) {
       'dusk' => 1,
@@ -55,6 +91,7 @@ class _DrivePageState extends State<DrivePage> {
         (_) {
           if (!mounted) return;
           setState(() {});
+          _syncTilt();
           if (q.containsKey('autostart')) _game.begin();
         },
         onError: (Object e, StackTrace st) {
@@ -69,6 +106,8 @@ class _DrivePageState extends State<DrivePage> {
   void dispose() {
     // The car radio stops when the player leaves the car.
     unawaited(MusicPlayer.instance.pause());
+    app.removeListener(_syncTilt);
+    unawaited(_tiltSub?.cancel());
     _focus.dispose();
     widget.course.dispose();
     _game.dispose();
@@ -102,6 +141,14 @@ class _DrivePageState extends State<DrivePage> {
       g.toggleReverse();
     } else if (press && (k == LogicalKeyboardKey.keyC || k == LogicalKeyboardKey.keyV)) {
       g.toggleCamera();
+    } else if (press && k == LogicalKeyboardKey.keyI) {
+      g.setCamera(g.cam == CamMode.cockpit ? CamMode.chase : CamMode.cockpit);
+    } else if (k == LogicalKeyboardKey.keyE || k == LogicalKeyboardKey.keyX) {
+      // Hold to look left (X) or right (E) from the seat.
+      g.look(down ? (k == LogicalKeyboardKey.keyE ? 14 : -14) : 0, 0);
+      if (!down) g.lookEnd();
+    } else if (press && k == LogicalKeyboardKey.keyB) {
+      g.recenter();
     } else if (press && (k == LogicalKeyboardKey.escape || k == LogicalKeyboardKey.keyP)) {
       g.togglePause();
     } else if (press && k == LogicalKeyboardKey.enter) {
@@ -157,8 +204,28 @@ class _DrivePageState extends State<DrivePage> {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                SceneView(_game.scene, onTick: (_, dt) => _game.tick(dt)),
-                ListenableBuilder(listenable: _game, builder: (context, _) => _overlay()),
+                // Drag anywhere on the road to look around (360°).
+                // One finger turns the camera, two fingers pinch to zoom;
+                // the mouse wheel zooms too.
+                Listener(
+                  onPointerSignal: (e) {
+                    if (e is PointerScrollEvent) _game.zoom(e.scrollDelta.dy > 0 ? 0.9 : 1.1);
+                  },
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onScaleUpdate: (d) {
+                      if (d.pointerCount >= 2) {
+                        if (d.scale != 1) _game.zoom(1 + (d.scale - 1) * 0.06);
+                      } else {
+                        _game.look(d.focalPointDelta.dx, d.focalPointDelta.dy);
+                      }
+                    },
+                    onScaleEnd: (_) => _game.lookEnd(),
+                    onDoubleTap: _game.recenter,
+                    child: SceneView(_game.scene, onTick: (_, dt) => _game.tick(dt)),
+                  ),
+                ),
+                ListenableBuilder(listenable: Listenable.merge([_game, app]), builder: (context, _) => _overlay()),
               ],
             ),
           ),
@@ -222,6 +289,11 @@ class _DrivePageState extends State<DrivePage> {
           children: [
             _Hud(game: g, course: c),
             if (_touch || kIsWeb) Opacity(opacity: _touch ? 1 : 0.55, child: _TouchControls(game: g)),
+            if (g.nearAd case final ad?)
+              Align(
+                alignment: const Alignment(0.97, -0.5),
+                child: _AdButton(ad: ad),
+              ),
             if (g.toast != null)
               Align(
                 alignment: const Alignment(0, -0.35),
@@ -333,9 +405,11 @@ class _KeysHelp extends StatelessWidget {
   Widget build(BuildContext context) => Text(
     app.tr(
       '↑ accélérer · ↓/Espace freiner · ← → tourner · R marche arrière\n'
-          'J / L clignotant gauche / droit · K warnings · H klaxon · M musique · C caméra (dont vue aérienne) · Échap pause',
+          'J / L clignotant gauche / droit · K warnings · H klaxon · M musique · Échap pause\n'
+          'C caméra · I vue intérieure (chauffeur) · glisser la souris ou le doigt : tourner la vue à 360° · B recentrer',
       '↑ accelerate · ↓/Space brake · ← → steer · R reverse\n'
-          'J / L left / right indicator · K hazards · H horn · M music · C camera · Esc pause',
+          'J / L left / right indicator · K hazards · H horn · M music · Esc pause\n'
+          'C camera · I driver view · drag mouse or finger: look around 360° · B recentre',
     ),
     textAlign: TextAlign.center,
     style: const TextStyle(color: Colors.white60, fontSize: 12.5, height: 1.4),
@@ -497,7 +571,19 @@ class _Hud extends StatelessWidget {
                         ),
                         const SizedBox(width: 6),
                       ],
-                      _RoundButton(Icons.videocam_outlined, app.tr('Caméra (C)', 'Camera (C)'), g.toggleCamera, size: btn),
+                      if (g.lookingAround) ...[
+                        _RoundButton(Icons.center_focus_strong, app.tr('Recentrer la vue (B)', 'Recentre the view (B)'), g.recenter, size: btn),
+                        const SizedBox(width: 6),
+                      ],
+                      if (!compact) ...[
+                        _RoundButton(Icons.campaign_rounded, app.tr('Klaxon (H)', 'Horn (H)'), g.horn, size: btn),
+                        const SizedBox(width: 6),
+                      ],
+                      if (app.isAdmin && city != null && city.mission.leg == null) ...[
+                        _AgenceMenu(course: city, size: btn),
+                        const SizedBox(width: 6),
+                      ],
+                      _CameraMenu(game: g, size: btn),
                       const SizedBox(width: 6),
                       _RoundButton(Icons.pause_rounded, app.tr('Pause (Échap)', 'Pause (Esc)'), g.togglePause, size: btn),
                     ],
@@ -558,7 +644,7 @@ class _Hud extends StatelessWidget {
                             ),
                           ),
                           if (limit != null) ...[_LimitSign(limit, over: g.kmh > limit + 2, size: compact ? 34 : 44), const SizedBox(width: 6)],
-                          _Press(onTap: g.horn, child: _Speedo(kmh: g.kmh, limit: limit, size: compact ? 58 : 78)),
+                          _Speedo(kmh: g.kmh, limit: limit, size: compact ? 58 : 78),
                           const SizedBox(width: 6),
                           _Press(
                             onTap: g.toggleReverse,
@@ -595,7 +681,175 @@ class _Hud extends StatelessWidget {
   }
 }
 
-/// Reacts on touch-down (indicators, gear, horn in the speed cluster).
+/// Camera button: a menu of the views (behind, driver's seat, bonnet, top,
+/// city from the sky).
+class _CameraMenu extends StatelessWidget {
+  const _CameraMenu({required this.game, required this.size});
+  final DriveGame game;
+  final double size;
+
+  static (IconData, String) _label(CamMode c) => switch (c) {
+    CamMode.chase => (Icons.directions_car_filled, app.tr('Derrière le véhicule', 'Behind the vehicle')),
+    CamMode.cockpit => (Icons.airline_seat_recline_normal, app.tr('Vue intérieure (chauffeur)', "Driver's seat")),
+    CamMode.hood => (Icons.visibility, app.tr('Capot', 'Bonnet')),
+    CamMode.top => (Icons.vertical_align_bottom, app.tr('Dessus', 'Top')),
+    CamMode.aerial => (Icons.flight, app.tr('Vue aérienne', 'Aerial view')),
+  };
+
+  @override
+  Widget build(BuildContext context) => PopupMenuButton<CamMode>(
+    tooltip: app.tr('Caméra (C) · vue intérieure (I)', 'Camera (C) · driver view (I)'),
+    onSelected: game.setCamera,
+    color: const Color(0xFF131A2B),
+    itemBuilder: (context) => [
+      for (final c in CamMode.values)
+        PopupMenuItem(
+          value: c,
+          child: Row(
+            children: [
+              Icon(_label(c).$1, color: c == game.cam ? const Color(0xFF4FC3F7) : Colors.white),
+              const SizedBox(width: 10),
+              Text(_label(c).$2,
+                  style: TextStyle(color: Colors.white, fontWeight: c == game.cam ? FontWeight.w900 : FontWeight.w500)),
+            ],
+          ),
+        ),
+      PopupMenuItem(
+        onTap: () => game.freeLook = !game.freeLook,
+        child: Row(
+          children: [
+            Icon(game.freeLook ? Icons.check_box : Icons.check_box_outline_blank, color: const Color(0xFF4FC3F7)),
+            const SizedBox(width: 10),
+            Text(app.tr('Caméra libre (reste où tu la tournes)', 'Free camera (stays where you turn it)'),
+                style: const TextStyle(color: Colors.white)),
+          ],
+        ),
+      ),
+      PopupMenuItem(
+        enabled: false,
+        child: Text(app.tr('Glisse : regarder à 360° · pince ou molette : zoom · double-tap : recentrer',
+            'Drag: look 360° · pinch or wheel: zoom · double tap: recentre'),
+            style: const TextStyle(color: Colors.white70, fontSize: 12.5)),
+      ),
+    ],
+    child: Container(
+      width: size,
+      height: size,
+      decoration: const ShapeDecoration(color: Color(0x8C000000), shape: CircleBorder(side: BorderSide(color: Colors.white30))),
+      child: Icon(_label(game.cam).$1, color: Colors.white, size: size * 0.5),
+    ),
+  );
+}
+
+/// Administrators: puts a coach station ("agence") beside the road, on the
+/// car's right, where the map has none (the Nzoko station, for one). Drive
+/// to the real spot, stop, pick the company: the station appears and every
+/// player sees it from then on. Placing it again moves it.
+class _AgenceMenu extends StatelessWidget {
+  const _AgenceMenu({required this.course, required this.size});
+  final CityCourse course;
+  final double size;
+
+  Future<void> _place(BuildContext context, AgenceBrand brand) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final uid = AuthService.instance.user?.uid;
+    if (uid == null) return;
+    String msg;
+    try {
+      final p = await course.placeAgenceHere(brand, uid: uid);
+      msg = p == null
+          ? app.tr('Impossible ici (modèle absent ou route de voyage).', 'Not possible here (missing model or trip road).')
+          : app.tr('${brand.label} posée ici, visible par tous les joueurs.', '${brand.label} placed here, seen by every player.');
+    } catch (e) {
+      msg = app.tr('Posée dans ta partie, mais pas enregistrée en ligne : $e', 'Placed in your game, but not saved online: $e');
+    }
+    messenger.showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  @override
+  Widget build(BuildContext context) => PopupMenuButton<AgenceBrand>(
+    tooltip: app.tr('Admin : poser une agence ici', 'Admin: place an agency here'),
+    onSelected: (b) => _place(context, b),
+    color: const Color(0xFF131A2B),
+    itemBuilder: (context) => [
+      PopupMenuItem(
+        enabled: false,
+        child: Text(
+          app.tr('Poser une agence à droite de la voiture', 'Place an agency on the right of the car'),
+          style: const TextStyle(color: Colors.white70, fontSize: 12.5),
+        ),
+      ),
+      for (final b in AgenceBrand.values)
+        PopupMenuItem(
+          value: b,
+          child: Row(
+            children: [
+              Icon(Icons.directions_bus_rounded, color: Color(b.color)),
+              const SizedBox(width: 10),
+              Text(b.label, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+            ],
+          ),
+        ),
+    ],
+    child: Container(
+      width: size,
+      height: size,
+      decoration: const ShapeDecoration(color: Color(0x8C000000), shape: CircleBorder(side: BorderSide(color: Color(0xFFE5362F)))),
+      child: Icon(Icons.add_business_rounded, color: Colors.white, size: size * 0.5),
+    ),
+  );
+}
+
+/// The horn: a round button that sounds while it is pressed (H on the
+/// keyboard).
+class _HornButton extends StatefulWidget {
+  const _HornButton({required this.game, required this.size});
+  final DriveGame game;
+  final double size;
+
+  @override
+  State<_HornButton> createState() => _HornButtonState();
+}
+
+class _HornButtonState extends State<_HornButton> {
+  bool _down = false;
+
+  @override
+  Widget build(BuildContext context) => Listener(
+    behavior: HitTestBehavior.opaque,
+    onPointerDown: (_) {
+      HapticFeedback.mediumImpact();
+      widget.game.horn();
+      setState(() => _down = true);
+    },
+    onPointerUp: (_) => setState(() => _down = false),
+    onPointerCancel: (_) => setState(() => _down = false),
+    child: AnimatedScale(
+      scale: _down ? 0.9 : 1,
+      duration: const Duration(milliseconds: 80),
+      child: Container(
+        width: widget.size,
+        height: widget.size,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: _down ? const Color(0xCCFFC107) : const Color(0x33000000),
+          border: Border.all(color: const Color(0xFFFFC107), width: 2),
+          boxShadow: _down ? const [BoxShadow(color: Color(0x88FFC107), blurRadius: 16)] : null,
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.campaign_rounded, color: _down ? Colors.black : const Color(0xFFFFC107), size: widget.size * 0.45),
+            Text(app.tr('KLAXON', 'HORN'),
+                style: TextStyle(fontSize: widget.size * 0.15, fontWeight: FontWeight.w900, color: _down ? Colors.black : Colors.white)),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+/// Reacts on touch-down (indicators, gear).
 class _Press extends StatelessWidget {
   const _Press({required this.onTap, required this.child});
   final VoidCallback onTap;
@@ -623,8 +877,8 @@ class _RoundButton extends StatelessWidget {
   Widget build(BuildContext context) => Tooltip(
     message: tooltip,
     child: Material(
-      color: const Color(0x8C000000),
-      shape: const CircleBorder(side: BorderSide(color: Colors.white30)),
+      color: const Color(0x40000000),
+      shape: const CircleBorder(side: BorderSide(color: Colors.white24)),
       child: InkWell(
         customBorder: const CircleBorder(),
         onTap: () {
@@ -891,11 +1145,34 @@ class _TouchControls extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            // Left thumb: steering.
-            _HoldButton(icon: Icons.chevron_left_rounded, size: Size(70 * k, 70 * k), onChange: (v) => g.left = v),
-            SizedBox(width: 10 * k),
-            _HoldButton(icon: Icons.chevron_right_rounded, size: Size(70 * k, 70 * k), onChange: (v) => g.right = v),
+            // Left thumb: steering (buttons, or the phone's tilt).
+            if (app.tiltSteer && !kIsWeb)
+              _TiltGauge(game: g, size: 70 * k)
+            else ...[
+              _HoldButton(icon: Icons.chevron_left_rounded, size: Size(70 * k, 70 * k), onChange: (v) => g.left = v),
+              SizedBox(width: 10 * k),
+              _HoldButton(icon: Icons.chevron_right_rounded, size: Size(70 * k, 70 * k), onChange: (v) => g.right = v),
+            ],
+            SizedBox(width: 8 * k),
+            // Switch between the arrows and steering by tilting the phone.
+            if (!kIsWeb)
+              _Press(
+                onTap: app.toggleTilt,
+                child: Container(
+                  width: 40 * k,
+                  height: 40 * k,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: app.tiltSteer ? const Color(0x664FC3F7) : const Color(0x33000000),
+                    border: Border.all(color: Colors.white.withValues(alpha: .3)),
+                  ),
+                  child: Icon(Icons.screen_rotation_rounded, size: 20 * k, color: Colors.white.withValues(alpha: .85)),
+                ),
+              ),
             const Spacer(),
+            // The horn, big and round, within reach of the right thumb.
+            _HornButton(game: g, size: 58 * k),
+            SizedBox(width: 10 * k),
             // Right thumb: brake and accelerator pedals.
             _HoldButton(
               label: app.tr('FREIN', 'BRAKE'),
@@ -917,6 +1194,29 @@ class _TouchControls extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Steering by tilt: a small wheel that turns with the phone.
+class _TiltGauge extends StatelessWidget {
+  const _TiltGauge({required this.game, required this.size});
+  final DriveGame game;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: size * 1.6,
+    height: size,
+    alignment: Alignment.center,
+    decoration: BoxDecoration(
+      color: const Color(0x26000000),
+      borderRadius: BorderRadius.circular(22),
+      border: Border.all(color: Colors.white.withValues(alpha: .22)),
+    ),
+    child: Transform.rotate(
+      angle: (game.tilt ?? 0) * 0.9,
+      child: Icon(Icons.trip_origin_rounded, size: size * 0.7, color: Colors.white.withValues(alpha: .75)),
+    ),
+  );
 }
 
 /// Held control (steering, pedals): on while a finger is on it.
@@ -966,9 +1266,10 @@ class _HoldButtonState extends State<_HoldButton> {
             gradient: LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              colors: _down ? [c.withValues(alpha: .85), c.withValues(alpha: .55)] : [const Color(0x80000000), const Color(0x99000000)],
+              // Very see-through at rest: the road stays visible behind.
+              colors: _down ? [c.withValues(alpha: .6), c.withValues(alpha: .4)] : [const Color(0x26000000), const Color(0x38000000)],
             ),
-            border: Border.all(color: Colors.white.withValues(alpha: _down ? .8 : .25), width: 1.2),
+            border: Border.all(color: Colors.white.withValues(alpha: _down ? .7 : .22), width: 1.2),
             boxShadow: _down ? [BoxShadow(color: c.withValues(alpha: .45), blurRadius: 18)] : null,
           ),
           // Coloured band along the bottom edge (white for steering).
@@ -978,14 +1279,14 @@ class _HoldButtonState extends State<_HoldButton> {
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
               stops: const [0, 0.9, 0.9, 1],
-              colors: [Colors.transparent, Colors.transparent, c.withValues(alpha: .85), c.withValues(alpha: .85)],
+              colors: [Colors.transparent, Colors.transparent, c.withValues(alpha: .55), c.withValues(alpha: .55)],
             ),
           ),
           clipBehavior: Clip.antiAlias,
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(widget.icon, size: math.min(widget.size.width, widget.size.height) * 0.45, color: _down ? Colors.black : Colors.white),
+              Icon(widget.icon, size: math.min(widget.size.width, widget.size.height) * 0.45, color: _down ? Colors.black : Colors.white.withValues(alpha: .75)),
               if (widget.label != null)
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -997,12 +1298,80 @@ class _HoldButtonState extends State<_HoldButton> {
                         fontSize: 11.5,
                         fontWeight: FontWeight.w900,
                         letterSpacing: 0.5,
-                        color: _down ? Colors.black : Colors.white,
+                        color: _down ? Colors.black : Colors.white.withValues(alpha: .75),
                       ),
                     ),
                   ),
                 ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+
+/// Shown while the car passes a client's billboard: opens the advertiser's
+/// WhatsApp, phone or site (or, on the "your ad here" board, the ad form).
+class _AdButton extends StatelessWidget {
+  const _AdButton({required this.ad});
+  final ({String title, String contact, bool invite}) ad;
+
+  static Uri? linkOf(String contact) {
+    final c = contact.trim();
+    if (c.isEmpty) return null;
+    if (c.startsWith('http://') || c.startsWith('https://')) return Uri.tryParse(c);
+    if (RegExp(r'^[\w.-]+\.[a-z]{2,}(/.*)?$', caseSensitive: false).hasMatch(c)) return Uri.tryParse('https://$c');
+    var digits = c.replaceAll(RegExp(r'[^0-9]'), '');
+    if (digits.length < 8) return null;
+    // Congolese numbers written without the country code.
+    if (digits.length == 9 && digits.startsWith('0')) digits = '242$digits';
+    return Uri.parse('https://wa.me/$digits');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final link = ad.invite ? null : linkOf(ad.contact);
+    if (!ad.invite && link == null) return const SizedBox.shrink();
+    return Material(
+      color: const Color(0xE6101826),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: const BorderSide(color: Color(0xFFFFD600), width: 1.5),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () {
+          if (ad.invite) {
+            Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AdsPage()));
+          } else {
+            launchUrl(link!, mode: LaunchMode.externalApplication);
+          }
+        },
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 220, minHeight: 48),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(ad.invite ? Icons.campaign_rounded : Icons.chat_rounded, color: const Color(0xFFFFD600), size: 22),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(ad.title, maxLines: 1, overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 13)),
+                      Text(ad.invite ? app.tr('Créer ma publicité', 'Make my ad') : app.tr('Contacter l\'annonceur', 'Contact the advertiser'),
+                          style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

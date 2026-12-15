@@ -147,6 +147,22 @@ class CityMap {
 
   late final String name, attribution;
   late final vm.Vector2 boundsMin, boundsMax;
+
+  /// Geographic origin of the map (latitude, longitude): OSM coordinates are
+  /// projected to metres from it (x east, y north).
+  late final double lat0, lon0;
+
+  /// Where a real coordinate falls on this map, in the same metres as
+  /// [nodes]. Trip legs are generated around their departure town.
+  vm.Vector2 toLocal(double lat, double lon) => vm.Vector2(
+    (lon - lon0) * 111320.0 * math.cos(lat0 * math.pi / 180),
+    (lat - lat0) * 110574.0,
+  );
+
+  /// Whether [p] lies inside the map's bounds.
+  bool contains(vm.Vector2 p) =>
+      p.x >= boundsMin.x && p.x <= boundsMax.x && p.y >= boundsMin.y && p.y <= boundsMax.y;
+
   final List<vm.Vector2> nodes = [];
   final List<Edge> edges = [];
   final Map<int, List<Edge>> incident = {};
@@ -189,15 +205,29 @@ class CityMap {
   /// Builds the map from an already decoded JSON object.
   factory CityMap.fromJson(Map<String, dynamic> j) => CityMap._()..parse(j);
 
+  /// Height profile of a national road (road_trip.dart): points along the
+  /// road centre and their heights (m). Empty for the flat cities.
+  List<vm.Vector2> elevPts = const [];
+  List<double> elevH = const [];
+
   void parse(Map<String, dynamic> j) {
     const d = _d;
     const ring = _ring;
+    final elev = j['elev'] as List?;
+    if (elev != null) {
+      final v = elev.cast<num>();
+      elevPts = [for (var i = 0; i + 2 < v.length; i += 3) vm.Vector2(v[i] / 10, v[i + 1] / 10)];
+      elevH = [for (var i = 0; i + 2 < v.length; i += 3) v[i + 2] / 10];
+    }
 
     name = j['name'] as String;
     attribution = j['attribution'] as String;
     final b = (j['bounds'] as List).cast<num>();
     boundsMin = vm.Vector2(d(b[0]), d(b[1]));
     boundsMax = vm.Vector2(d(b[2]), d(b[3]));
+    final o = j['origin'] as List?;
+    lat0 = o == null ? 0 : (o[0] as num).toDouble();
+    lon0 = o == null ? 0 : (o[1] as num).toDouble();
     nodes.addAll(ring(j['nodes'] as List));
     final names = (j['names'] as List).cast<String>();
     final rawEdges = j['edges'] as List;
@@ -214,6 +244,11 @@ class CityMap {
       if (e[7] != 1 && (rank >= 4 || (name != null && name.startsWith('Boulevard')))) {
         // A divided boulevard is two one-way ways: widen each carriageway less.
         width = e[6] == 1 ? math.min(12.0, math.max(width * 1.25, 7.5)) : math.min(24.0, math.max(width * 1.4, 14.0));
+      }
+      // Wider lanes everywhere (OSM widths are tight for a game seen from a
+      // chase camera): about 3.5 m per lane, 7 m for a two-way street.
+      if (e[8] != 1 && e[10] == 1) {
+        width = math.min(26.0, math.max(width * 1.18, e[6] == 1 ? 5.0 : 7.2));
       }
       final edge = Edge(
         i,

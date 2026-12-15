@@ -22,7 +22,19 @@ class UserAd {
     this.image,
     this.status = 'pending',
     this.createdAt,
+    this.paidUntil,
   });
+
+  /// Price of one day on the road billboards (the server decides the
+  /// amount actually charged: functions/src/openpay.js, plan "ad_day").
+  static const pricePerDay = 500;
+
+  /// End of the paid period: the ad is on the road until then.
+  final DateTime? paidUntil;
+
+  /// Shown to every player: approved, and paid until a date still to come
+  /// (an ad approved by hand before paid ads existed has no end date).
+  bool get live => status == 'approved' && (paidUntil == null || paidUntil!.isAfter(DateTime.now()));
 
   final String id, uid, title, line, contact;
 
@@ -59,6 +71,7 @@ class UserAd {
       image: bytes,
       status: j['status'] as String? ?? 'pending',
       createdAt: (j['createdAt'] as Timestamp?)?.toDate(),
+      paidUntil: (j['paidUntil'] as Timestamp?)?.toDate(),
     );
   }
 
@@ -107,8 +120,8 @@ class AdService {
     final at = _cacheAt;
     if (_cache != null && at != null && DateTime.now().difference(at).inMinutes < 10) return _cache!;
     try {
-      final approved = await _ads.where('status', isEqualTo: 'approved').limit(40).get().timeout(const Duration(seconds: 4));
-      final out = [for (final d in approved.docs) UserAd.fromDoc(d)];
+      final approved = await _ads.where('status', isEqualTo: 'approved').limit(80).get().timeout(const Duration(seconds: 4));
+      final out = [for (final d in approved.docs) UserAd.fromDoc(d)]..retainWhere((a) => a.live);
       if (canPost) {
         for (final a in await mine().timeout(const Duration(seconds: 3))) {
           if (a.status == 'pending' && !out.any((o) => o.id == a.id)) out.add(a);
@@ -134,10 +147,15 @@ class AdService {
     return out;
   }
 
-  Future<void> submit(UserAd ad) async {
-    await _ads.add(ad.toJson());
+  /// Saves [ad] (not yet on the road: it goes there once paid). Returns its id.
+  Future<String> submit(UserAd ad) async {
+    final ref = await _ads.add(ad.toJson());
     _cache = null;
+    return ref.id;
   }
+
+  /// Forget the cached list (after a payment, so the board shows at once).
+  void refresh() => _cache = null;
 
   Future<void> delete(String id) async {
     await _ads.doc(id).delete();

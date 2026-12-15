@@ -100,22 +100,48 @@ class SoundBackend {
     _engineIdle = true;
   }
 
+  /// Male voices, best first: natural (neural / "online") voices of
+  /// Edge, Chrome and Safari, then the classic ones. The assistant is a man
+  /// with a calm, natural voice.
+  static const _maleFr = ['henri', 'remy', 'rémy', 'antoine', 'jerome', 'jérôme', 'paul', 'thomas', 'nicolas', 'claude', 'guillaume', 'daniel', 'male', 'homme'];
+  static const _maleEn = ['guy', 'ryan', 'christopher', 'eric', 'andrew', 'brian', 'david', 'mark', 'daniel', 'george', 'male'];
+  static const _female = ['female', 'femme', 'denise', 'eloise', 'vivienne', 'amelie', 'amélie', 'julie', 'hortense', 'aria', 'jenny', 'zira', 'samantha', 'google français', 'audrey', 'marie', 'virginie'];
+
+  web.SpeechSynthesisVoice? _pick(List<web.SpeechSynthesisVoice> voices, bool french) {
+    final want = french ? 'fr' : 'en';
+    final names = french ? _maleFr : _maleEn;
+    web.SpeechSynthesisVoice? best;
+    var bestScore = -1;
+    for (final v in voices) {
+      if (!v.lang.toLowerCase().startsWith(want)) continue;
+      final n = v.name.toLowerCase();
+      var score = 0;
+      if (_female.any(n.contains)) score -= 50;
+      final i = names.indexWhere(n.contains);
+      if (i >= 0) score += 40 - i;
+      if (n.contains('natural') || n.contains('online') || n.contains('neural') || n.contains('premium') || n.contains('enhanced')) score += 30;
+      if (french && v.lang.toLowerCase() == 'fr-fr') score += 2;
+      if (score > bestScore) {
+        bestScore = score;
+        best = v;
+      }
+    }
+    return best;
+  }
+
   void speak(String text, {required bool french, required double volume}) {
     try {
       final synth = web.window.speechSynthesis;
       synth.cancel();
+      final voice = _pick(synth.getVoices().toDart, french);
+      final male = voice != null && !_female.any(voice.name.toLowerCase().contains);
       final u = web.SpeechSynthesisUtterance(text)
         ..lang = french ? 'fr-FR' : 'en-US'
-        ..rate = 1.08
+        ..rate = 1.0
+        // A female voice only (no male one installed): pitch it down a bit.
+        ..pitch = male ? 0.95 : 0.7
         ..volume = volume;
-      final voices = synth.getVoices().toDart;
-      final want = french ? 'fr' : 'en';
-      for (final v in voices) {
-        if (v.lang.toLowerCase().startsWith(want)) {
-          u.voice = v;
-          break;
-        }
-      }
+      if (voice != null) u.voice = voice;
       synth.speak(u);
     } catch (e) {
       debugPrint('Speech failed: $e');

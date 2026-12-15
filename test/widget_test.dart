@@ -17,7 +17,13 @@ void main() {
 
   test('la carte de Pointe-Noire contient routes, bâtiments et feux', () {
     expect(map.edges.length, greaterThan(500));
-    expect(map.buildings.length, greaterThan(1000));
+    // Buildings are streamed from per-tile files around the car.
+    expect(map.tiled, isTrue);
+    var buildings = 0;
+    for (final f in Directory('assets/city/pointe_noire').listSync().whereType<File>().where((f) => f.path.endsWith('.json'))) {
+      buildings += ((jsonDecode(f.readAsStringSync()) as Map)['b'] as List).length;
+    }
+    expect(buildings, greaterThan(1000));
     expect(map.lightNodes, isNotEmpty);
     expect(map.attribution, contains('OpenStreetMap'));
   });

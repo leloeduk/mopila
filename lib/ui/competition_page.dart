@@ -80,7 +80,7 @@ class _CompetitionPageState extends State<CompetitionPage> {
                       selected: _country == null,
                       onSelected: (_) => setState(() => _country = null),
                     ),
-                    for (final c in Country.values)
+                    for (final c in Country.shown)
                       ChoiceChip(
                         avatar: CountryFlag(c, width: 22),
                         label: Text(app.t(c.name)),
@@ -225,7 +225,7 @@ class _CompetitionPageState extends State<CompetitionPage> {
   }
 
   static Country? _countryOf(String code) {
-    for (final c in Country.values) {
+    for (final c in Country.shown) {
       if (c.code == code) return c;
     }
     return null;
@@ -258,7 +258,7 @@ class _WeekHeader extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(app.tr('Coupe Mopila de la semaine', 'Mopila weekly cup'), style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w900)),
-                Text('${day(start)} → ${day(end)} · Congo & RDC', style: const TextStyle(color: Colors.white70)),
+                Text('${day(start)} → ${day(end)} · Congo', style: const TextStyle(color: Colors.white70)),
                 const SizedBox(height: 4),
                 Text(
                   app.tr('Fin dans $d j $h h', 'Ends in ${d}d ${h}h'),
@@ -328,7 +328,9 @@ class _Podium extends StatelessWidget {
               ),
               child: Column(
                 children: [
-                  Text('${i + 1}', style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: Color(0xFF14120A))),
+                  // Dark on a lit step, white on an empty (dimmed) one.
+                  Text('${i + 1}',
+                      style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: has ? const Color(0xFF14120A) : Colors.white70)),
                   if (e != null)
                     Text(e.$2, style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF14120A), fontSize: 12.5)),
                 ],

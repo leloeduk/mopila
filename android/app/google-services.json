@@ -12,7 +12,20 @@
           "package_name": "com.mopila.mopila"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "312815776094-8hiq18kpeh07af2mpkd5f735l96epfis.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.mopila.mopila",
+            "certificate_hash": "59b328d707424b8be372fd516104f1313b4d879f"
+          }
+        },
+        {
+          "client_id": "312815776094-hk0bhea6kbctrcs6mgkp78o2f4bn27c4.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyA9y1-SLHhdVOdzY8UY7gP7Kju3HZWy0sA"
@@ -20,7 +33,12 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "312815776094-hk0bhea6kbctrcs6mgkp78o2f4bn27c4.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     }

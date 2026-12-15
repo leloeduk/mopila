@@ -7,12 +7,17 @@ import 'package:material_ui/material_ui.dart';
 import '../app_state.dart' show Lang;
 import '../services/ads.dart';
 import '../services/auth.dart';
+import '../services/payments.dart';
+import '../services/sound/sound.dart';
 import '../world/billboards.dart';
 import 'common.dart';
+import 'mobile_money.dart';
 
 /// "Ma publicité": a player puts their own ad on the billboards of the 3D
-/// cities (name, slogan, contact and an optional picture). A moderator
-/// approves it before every player sees it; until then only its author does.
+/// cities and roads (name, slogan, contact and an optional picture). It
+/// costs 500 FCFA a day, paid by Mobile Money; once paid it is on the road
+/// for every player until the end of the days bought. Until then only its
+/// author sees it.
 class AdsPage extends StatefulWidget {
   const AdsPage({super.key});
 
@@ -113,14 +118,15 @@ class _AdsPageState extends State<AdsPage> {
     }
     setState(() => _busy = true);
     try {
-      await svc.submit(ad);
+      final id = await svc.submit(ad);
       _title.clear();
       _line.clear();
       _contact.clear();
       _picture = null;
-      _snack(app.tr('Publicité envoyée ! Tu la vois déjà dans les villes ; les autres joueurs la verront après validation.',
-          'Ad sent! You already see it in the cities; other players will after review.'));
       await _reload();
+      // Straight to the payment: once paid, the ad is on the road.
+      final saved = (_mine ?? const <UserAd>[]).where((a) => a.id == id);
+      if (mounted && saved.isNotEmpty) await _payFor(saved.first);
     } catch (e) {
       _snack(app.tr('Envoi impossible, vérifie ta connexion.', 'Could not send, check your connection.'));
     } finally {
@@ -143,10 +149,10 @@ class _AdsPageState extends State<AdsPage> {
           children: [
             Text(
               app.tr(
-                'Ta publicité sur les panneaux des villes en 3D : ton nom ou ton commerce, un slogan, ton contact et, si tu veux, une photo. '
-                    'Elle est vérifiée avant d\'être montrée à tous les joueurs ; en attendant, tu es le seul à la voir.',
-                'Your ad on the billboards of the 3D cities: your name or shop, a slogan, your contact and, if you want, a photo. '
-                    'It is reviewed before every player sees it; until then only you do.',
+                'Ta publicité sur les panneaux des villes et des routes en 3D : ton nom ou ton commerce, un slogan, ton contact et, si tu veux, une photo. '
+                    '${fcfa(UserAd.pricePerDay)} par jour, payés par Mobile Money : dès le paiement reçu, ta pub est sur la route pour tous les joueurs.',
+                'Your ad on the billboards of the 3D cities and roads: your name or shop, a slogan, your contact and, if you want, a photo. '
+                    '${fcfa(UserAd.pricePerDay)} a day, paid by Mobile Money: as soon as it is paid, your ad is on the road for every player.',
               ),
               style: const TextStyle(color: Colors.white70, height: 1.4),
             ),
@@ -167,7 +173,7 @@ class _AdsPageState extends State<AdsPage> {
               const SizedBox(height: 14),
               _field(_title, app.tr('Nom / commerce', 'Name / shop'), UserAd.maxTitle, Icons.storefront),
               _field(_line, app.tr('Slogan (facultatif)', 'Slogan (optional)'), UserAd.maxLine, Icons.short_text),
-              _field(_contact, app.tr('Contact (téléphone, WhatsApp…)', 'Contact (phone, WhatsApp…)'), UserAd.maxContact, Icons.phone,
+              _field(_contact, app.tr('Contact (WhatsApp, téléphone ou site web)', 'Contact (WhatsApp, phone or website)'), UserAd.maxContact, Icons.phone,
                   type: TextInputType.phone),
               const SizedBox(height: 4),
               Text(app.tr('Couleur du panneau', 'Board colour'), style: const TextStyle(color: Colors.white70)),
@@ -221,7 +227,7 @@ class _AdsPageState extends State<AdsPage> {
               else if (_mine!.isEmpty)
                 Text(app.tr('Aucune pour l\'instant.', 'None yet.'), style: const TextStyle(color: Colors.white54))
               else
-                for (final a in _mine!) _AdTile(a, onDelete: () => _delete(a)),
+                for (final a in _mine!) _AdTile(a, onDelete: () => _delete(a), onPay: a.status == 'rejected' ? null : () => _payFor(a)),
               if (_admin) ...[
                 const SizedBox(height: 24),
                 Text(app.tr('À valider (modération)', 'To review (moderation)'), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
@@ -270,6 +276,23 @@ class _AdsPageState extends State<AdsPage> {
     }
   }
 
+  /// Bottom sheet: how many days on the road, then Mobile Money.
+  Future<void> _payFor(UserAd ad) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (c) => _AdPaySheet(
+        ad: ad,
+        onPaid: () {
+          Sound.instance.ui(Sfx.pass);
+          svc.refresh();
+          _reload();
+        },
+      ),
+    );
+    await _reload();
+  }
+
   Future<void> _review(UserAd a, bool ok) async {
     try {
       await svc.review(a.id, ok);
@@ -288,17 +311,22 @@ extension on UserAd {
 }
 
 class _AdTile extends StatelessWidget {
-  const _AdTile(this.ad, {this.onDelete, this.onReview});
+  const _AdTile(this.ad, {this.onDelete, this.onReview, this.onPay});
   final UserAd ad;
-  final VoidCallback? onDelete;
+  final VoidCallback? onDelete, onPay;
   final void Function(bool ok)? onReview;
 
   @override
   Widget build(BuildContext context) {
+    final until = ad.paidUntil;
     final (label, color) = switch (ad.status) {
-      'approved' => (app.tr('En ligne', 'Live'), Duo.green),
       'rejected' => (app.tr('Refusée', 'Rejected'), Duo.red),
-      _ => (app.tr('En attente de validation', 'Waiting for review'), Duo.orange),
+      'approved' when ad.live => (
+        until == null ? app.tr('Sur la route', 'On the road') : app.tr('Sur la route jusqu\'au ${_date(until)}', 'On the road until ${_date(until)}'),
+        Duo.green,
+      ),
+      'approved' => (app.tr('Terminée', 'Ended'), Duo.orange),
+      _ => (app.tr('Pas encore payée', 'Not paid yet'), Duo.orange),
     };
     return Card(
       color: const Color(0xFF131A2B),
@@ -312,8 +340,17 @@ class _AdTile extends StatelessWidget {
             const SizedBox(height: 8),
             Row(
               children: [
-                Chip(label: Text(label), backgroundColor: color.withValues(alpha: 0.25), side: BorderSide(color: color)),
+                Flexible(
+                  child: Chip(label: Text(label, overflow: TextOverflow.ellipsis), backgroundColor: color.withValues(alpha: 0.25), side: BorderSide(color: color)),
+                ),
                 const Spacer(),
+                if (onPay != null)
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(backgroundColor: Duo.green),
+                    onPressed: onPay,
+                    icon: const Icon(Icons.add_road, size: 18),
+                    label: Text(ad.live ? app.tr('Prolonger', 'Extend') : app.tr('Mettre sur la route', 'Put on the road')),
+                  ),
                 if (onDelete != null)
                   IconButton(tooltip: app.tr('Supprimer', 'Delete'), onPressed: onDelete, icon: const Icon(Icons.delete_outline)),
                 if (onReview != null) ...[
@@ -321,6 +358,71 @@ class _AdTile extends StatelessWidget {
                   FilledButton(onPressed: () => onReview!(true), child: Text(app.tr('Approuver', 'Approve'))),
                 ],
               ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+String _date(DateTime d) => '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
+
+/// How many days on the road (500 FCFA each), then the payment.
+class _AdPaySheet extends StatefulWidget {
+  const _AdPaySheet({required this.ad, required this.onPaid});
+  final UserAd ad;
+  final VoidCallback onPaid;
+
+  @override
+  State<_AdPaySheet> createState() => _AdPaySheetState();
+}
+
+class _AdPaySheetState extends State<_AdPaySheet> {
+  static const _choices = [1, 3, 7, 15, 30];
+  int _days = 7;
+
+  @override
+  Widget build(BuildContext context) {
+    final total = _days * UserAd.pricePerDay;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.viewInsetsOf(context).bottom),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(app.tr('Mettre ma pub sur la route', 'Put my ad on the road'),
+                style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w900, color: Colors.white)),
+            const SizedBox(height: 4),
+            Text(
+              app.tr('${fcfa(UserAd.pricePerDay)} par jour. Ta pub apparaît sur les panneaux des villes et des routes dès le paiement reçu.',
+                  '${fcfa(UserAd.pricePerDay)} a day. Your ad shows on the city and road billboards as soon as it is paid.'),
+              style: const TextStyle(color: Colors.white70),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final d in _choices)
+                  ChoiceChip(
+                    label: Text(d == 1 ? app.tr('1 jour', '1 day') : app.tr('$d jours', '$d days')),
+                    selected: _days == d,
+                    onSelected: (_) => setState(() => _days = d),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text(app.tr('Total : ${fcfa(total)}', 'Total: ${fcfa(total)}'),
+                style: const TextStyle(color: Duo.yellow, fontSize: 17, fontWeight: FontWeight.w900)),
+            const SizedBox(height: 12),
+            MobileMoneyForm(
+              key: ValueKey(_days),
+              amount: total,
+              start: (phone, provider) => PaymentService.instance.startAd(widget.ad.id, _days, phone, provider),
+              onPaid: widget.onPaid,
+              paidText: app.tr('Merci ! Ta pub est sur la route.', 'Thank you! Your ad is on the road.'),
             ),
           ],
         ),

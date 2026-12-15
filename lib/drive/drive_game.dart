@@ -12,12 +12,17 @@ import '../services/competition.dart';
 import '../services/sound/sound.dart';
 import 'city_world.dart';
 import 'glb_models.dart';
+import 'ground.dart';
 import 'people.dart';
 import 'player_vehicle.dart';
 
 enum DrivePhase { loading, briefing, driving, paused, result }
 
-enum CamMode { chase, hood, top, aerial }
+/// Cameras: behind the vehicle, from the driver's seat (cockpit, with the
+/// dashboard and the steering wheel), over the bonnet, from above, and a
+/// bird's-eye view of the city. Every one can be turned all around (360°)
+/// by dragging on the screen.
+enum CamMode { chase, cockpit, hood, top, aerial }
 
 enum Severity {
   minor(1, L('Faute légère', 'Minor fault')),
@@ -66,8 +71,19 @@ abstract class Course {
   void start(DriveGame g);
   void update(DriveGame g, double dt);
 
+  /// Optional selections made for a specific road-trip leg.
+  String? get vehicleKindOverride => null;
+  String? get busAgency => null;
+
   /// Pushes the player out of static geometry. Returns impact speed if hit.
   double? collideStatic(DriveGame g) => null;
+
+  /// Small round obstacles near [p] (poles, trees, lamps, billboard legs):
+  /// centre and radius.
+  Iterable<(vm.Vector2, double)> propsNear(vm.Vector2 p) => const [];
+
+  /// The vehicle hit one of [propsNear] at [impact] m/s.
+  void propHit(DriveGame g, double impact) {}
   Stage get stage;
   L get title;
   List<L> get briefing;
@@ -92,16 +108,52 @@ abstract class Course {
 }
 
 class _SkyKey {
-  const _SkyKey(this.zenith, this.horizon, this.elev, this.sun, this.light, this.fog, this.env, this.lamps);
+  const _SkyKey(
+    this.zenith,
+    this.horizon,
+    this.elev,
+    this.sun,
+    this.light,
+    this.fog,
+    this.env,
+    this.lamps,
+  );
   final vm.Vector3 zenith, horizon, sun, fog;
   final double elev, light, env, lamps;
 }
 
 vm.Vector3 _v(double x, double y, double z) => vm.Vector3(x, y, z);
 
-final _day = _SkyKey(_v(0.08, 0.26, 0.66), _v(0.62, 0.74, 0.9), 52, _v(7, 6.3, 5.2), 2.8, _v(0.66, 0.74, 0.86), 0.75, 0);
-final _dusk = _SkyKey(_v(0.12, 0.2, 0.45), _v(1.0, 0.58, 0.32), 9, _v(9, 4, 1.4), 2.2, _v(0.8, 0.58, 0.45), 0.55, 0.5);
-final _night = _SkyKey(_v(0.004, 0.008, 0.03), _v(0.03, 0.04, 0.08), -25, _v(0, 0, 0), 0.3, _v(0.03, 0.035, 0.06), 0.1, 1);
+final _day = _SkyKey(
+  _v(0.08, 0.26, 0.66),
+  _v(0.62, 0.74, 0.9),
+  52,
+  _v(7, 6.3, 5.2),
+  2.8,
+  _v(0.66, 0.74, 0.86),
+  0.75,
+  0,
+);
+final _dusk = _SkyKey(
+  _v(0.12, 0.2, 0.45),
+  _v(1.0, 0.58, 0.32),
+  9,
+  _v(9, 4, 1.4),
+  2.2,
+  _v(0.8, 0.58, 0.45),
+  0.55,
+  0.5,
+);
+final _night = _SkyKey(
+  _v(0.004, 0.008, 0.03),
+  _v(0.03, 0.04, 0.08),
+  -25,
+  _v(0, 0, 0),
+  0.3,
+  _v(0.03, 0.035, 0.06),
+  0.1,
+  1,
+);
 
 /// Owns the 3D scene, the player's car and the camera. A [Course] adds the
 /// world and the examiner.
@@ -119,6 +171,55 @@ class DriveGame extends ChangeNotifier {
   final rng = math.Random();
   late final GameAssets assets;
   late final DriveMaterials mats;
+
+  /// Rain, 0 (dry) to 1 (tropical downpour, the Mayombe): grey sky, mist
+  /// close in, wet shiny road, falling streaks. Set before [begin].
+  double get rain => _rainLevel;
+  double _rainLevel = 0;
+  Node? _rain;
+  set rain(double v) {
+    _rainLevel = v.clamp(0.0, 1.0);
+    mats.asphalt.roughnessFactor = _rainLevel > 0 ? 0.35 : 0.9;
+    if (_rainLevel > 0 && _rain == null) {
+      _rain = _buildRain();
+      scene.add(_rain!);
+    }
+    _rain?.visible = _rainLevel > 0;
+    _applySky();
+  }
+
+  /// Two stacked 30 m layers of streaks: moving the parent down and
+  /// wrapping every 30 m makes the rain fall without touching instances.
+  Node _buildRain() {
+    final lite = !app.highQuality || GameAssets.mobile;
+    final drop = PhysicallyBasedMaterial()
+      ..baseColorFactor = vm.Vector4(0.75, 0.8, 0.88, 0.35)
+      ..alphaMode = AlphaMode.blend
+      ..emissiveFactor = vm.Vector4(0.25, 0.27, 0.3, 1)
+      ..roughnessFactor = 0.2;
+    final geo = CuboidGeometry(vm.Vector3(0.018, 0.85, 0.018));
+    final rng = math.Random(11);
+    final root = Node(name: 'pluie');
+    for (final base in [0.0, 30.0]) {
+      final im = InstancedMesh(geometry: geo, material: drop);
+      for (var i = 0; i < (lite ? 350 : 800); i++) {
+        im.addInstance(vm.Matrix4.compose(
+          vm.Vector3((rng.nextDouble() - 0.5) * 70, base + rng.nextDouble() * 30, (rng.nextDouble() - 0.5) * 70),
+          vm.Quaternion.axisAngle(vm.Vector3(1, 0, 0), 0.08),
+          vm.Vector3.all(1),
+        ));
+      }
+      root.add(Node()..addComponent(InstancedMeshComponent(im)));
+    }
+    return root;
+  }
+
+  void _rainFollow() {
+    final r = _rain;
+    if (r == null || _rainLevel <= 0) return;
+    final fall = (time * 16) % 30;
+    r.position = vm.Vector3(pos.x, Ground.atV(pos) - 8 - fall, pos.y);
+  }
   late final SignTextures signs;
   late final CarModel car;
   late final Node _camera;
@@ -129,7 +230,11 @@ class DriveGame extends ChangeNotifier {
 
   /// Time of day in hours (0-24). The day goes by while driving: one game
   /// minute per real second, so a whole day lasts 24 minutes.
-  late double clock = switch (timeOfDay) { 1 => 17.6, 2 => 20.5, _ => 8.5 };
+  late double clock = switch (timeOfDay) {
+    1 => 17.6,
+    2 => 20.5,
+    _ => 8.5,
+  };
   static const minutesPerSecond = 1.0;
   double _skyTimer = 0;
 
@@ -154,8 +259,12 @@ class DriveGame extends ChangeNotifier {
   int indicator = 0; // -1 left, 0 off, 1 right
   bool hazards = false;
   double _indicatorTurn = 0;
+
   /// What the player drives (garage): size, engine, camera.
-  final PlayerVehicle vehicle = PlayerVehicle.current;
+  late final PlayerVehicle vehicle = PlayerVehicle.all.firstWhere(
+    (v) => v.kind.name == course.vehicleKindOverride,
+    orElse: () => PlayerVehicle.current,
+  );
   double get wheelBase => vehicle.wheelBase;
   double get halfLength => vehicle.halfLength;
   double get halfWidth => vehicle.halfWidth;
@@ -163,8 +272,16 @@ class DriveGame extends ChangeNotifier {
   // ---- Input.
   bool left = false, right = false, gas = false, brake = false;
 
+  /// Steering from the phone's tilt, -1 (full left) to 1 (full right), or
+  /// null when steering with the buttons / keys. The buttons win when held.
+  double? tilt;
+
   // ---- Exam.
   final List<Fault> faults = [];
+
+  /// The client billboard the car is passing (the HUD offers to contact the
+  /// advertiser), or null.
+  ({String title, String contact, bool invite})? nearAd;
   String? toast;
   Color toastColor = const Color(0xFFFFFFFF);
   double _toastTime = 0;
@@ -176,6 +293,68 @@ class DriveGame extends ChangeNotifier {
   double _hudTimer = 0;
   double _camHeading = 0;
   vm.Vector3? _camEye;
+
+  /// Look-around offsets set by dragging (radians): yaw turns all the way
+  /// round the vehicle, pitch looks up and down.
+  double lookYaw = 0, lookPitch = 0;
+  bool _dragging = false;
+  double _sinceDrag = 99;
+
+  /// The people at the wheel (hidden in the cockpit view, where the camera
+  /// takes the driver's place) and the cockpit-only parts.
+  final List<Node> _drivers = [];
+  final Pedaler _pedal = Pedaler();
+  Node? _cockpit;
+
+  /// Turns the camera by a drag of ([dx], [dy]) logical pixels.
+  void look(double dx, double dy) {
+    _dragging = true;
+    _sinceDrag = 0;
+    lookYaw = (lookYaw + dx * 0.008) % (2 * math.pi);
+    if (lookYaw > math.pi) lookYaw -= 2 * math.pi;
+    lookPitch = (lookPitch - dy * 0.006).clamp(-0.6, 0.7);
+  }
+
+  void lookEnd() => _dragging = false;
+
+  /// Puts the camera back behind / in front of the driver.
+  void recenter() {
+    lookYaw = 0;
+    lookPitch = 0;
+    notifyListeners();
+  }
+
+  bool get lookingAround => lookYaw.abs() > 0.05 || lookPitch.abs() > 0.05;
+
+  /// Free camera: it stays where the player turned it (no swing back
+  /// behind the vehicle). On by default; set in the camera menu.
+  bool get freeLook => !AppState.instance.flag('cam_follow');
+  set freeLook(bool v) {
+    AppState.instance.setFlag('cam_follow', !v);
+    notifyListeners();
+  }
+
+  /// Chase camera distance: pinch or mouse wheel (0.55 = close, 2.2 = far).
+  double camZoom = 1;
+  void zoom(double factor) {
+    camZoom = (camZoom / factor).clamp(0.55, 2.2);
+  }
+
+  /// Shows [c] (from the camera menu).
+  void setCamera(CamMode c) {
+    cam = c;
+    _applyCamVisibility();
+    notifyListeners();
+  }
+
+  void _applyCamVisibility() {
+    final inside = cam == CamMode.cockpit;
+    for (final d in _drivers) {
+      d.visible = !inside;
+    }
+    _cockpit?.visible = inside;
+  }
+
   double _bodyPitch = 0, _bodyRoll = 0, _wheelSpin = 0, _prevSpeed = 0;
 
   /// Why the drive was stopped early (3 serious faults, 5 minor faults,
@@ -221,7 +400,10 @@ class DriveGame extends ChangeNotifier {
     await mats.loadTextures();
     await GlbModels.load(); // optional realistic taxis, minibus and CFCO station
     signs = SignTextures();
-    _projection = PerspectiveProjection(fovRadiansY: 60 * vm.degrees2Radians, far: 900);
+    _projection = PerspectiveProjection(
+      fovRadiansY: 60 * vm.degrees2Radians,
+      far: 900,
+    );
     _environment();
     final paint = PlayerVehicle.currentColor;
     final people = PeopleKit();
@@ -253,8 +435,10 @@ class DriveGame extends ChangeNotifier {
       }
       car = CarModel(assets, body, roofSign: await _schoolSign(), shell: shell);
       // The learner at the wheel and the instructor beside them.
+      final learner = people.driver(-0.36, 0.72, 0.1);
+      _drivers.add(learner);
       car.bodyNode
-        ..add(people.driver(-0.36, 0.72, 0.1))
+        ..add(learner)
         ..add(people.driver(0.36, 0.72, 0.1));
     } else {
       // Moto, bicycle, bus or lorry: the city model on the same rig (the
@@ -268,14 +452,43 @@ class DriveGame extends ChangeNotifier {
       }
       final model = switch (vehicle.kind) {
         PlayerVehicleKind.moto => GlbModels.moto,
-        PlayerVehicleKind.bike => GlbModels.bike,
-        PlayerVehicleKind.bus => GlbModels.bus,
+        PlayerVehicleKind.bike => GlbModels.bikeFrame ?? GlbModels.bike,
+        PlayerVehicleKind.bus => switch (course.busAgency) {
+          'ocean' => GlbModels.oceanBus ?? GlbModels.bus,
+          _ => GlbModels.nzokoBus ?? GlbModels.bus,
+        },
         _ => GlbModels.truck,
       };
       if (model != null) car.bodyNode.add(GlbModels.front(model.clone()));
-      if (vehicle.kind == PlayerVehicleKind.bus) car.bodyNode.add(people.driver(-0.75, 1.5, vehicle.halfLength - 1.3));
-      if (vehicle.kind == PlayerVehicleKind.truck) car.bodyNode.add(people.driver(-0.6, 1.85, vehicle.halfLength - 1.1));
+      if (model == null) {
+        // Model missing: keep the simple car body visible rather than
+        // driving an invisible vehicle.
+        for (final c in car.bodyNode.children) {
+          c.visible = true;
+        }
+        for (final w in car.wheels) {
+          w.visible = true;
+        }
+      }
+      if (vehicle.kind == PlayerVehicleKind.bike &&
+          model != null &&
+          GlbModels.bikeFrame != null) {
+        // The learner on the saddle, pedalling with the speed.
+        final c = people.cyclist(0.95, -0.2, _pedal);
+        _drivers.add(c);
+        car.bodyNode.add(c);
+      }
+      if (vehicle.kind == PlayerVehicleKind.bus ||
+          vehicle.kind == PlayerVehicleKind.truck) {
+        final (x, y, z) = vehicle.seat;
+        final d = people.driver(x, y, z);
+        _drivers.add(d);
+        car.bodyNode.add(d);
+      }
     }
+    _cockpit = _buildCockpit();
+    car.bodyNode.add(_cockpit!);
+    _applyCamVisibility();
     scene.add(car.root);
     for (final x in [0.6, -0.6]) {
       final spot = SpotLight(
@@ -289,12 +502,18 @@ class DriveGame extends ChangeNotifier {
       _headlights.add(spot);
       car.root.add(
         Node()
-          ..position = vm.Vector3(x * math.min(1.0, vehicle.halfWidth), 0.7, vehicle.halfLength)
+          ..position = vm.Vector3(
+            x * math.min(1.0, vehicle.halfWidth),
+            0.7,
+            vehicle.halfLength,
+          )
           ..addComponent(SpotLightComponent(spot)),
       );
     }
     _camera = Node(name: 'camera')
-      ..addComponent(CameraComponent(projection: _projection, activateOnMount: true));
+      ..addComponent(
+        CameraComponent(projection: _projection, activateOnMount: true),
+      );
     scene.add(_camera);
     await course.build(this);
     _applySky();
@@ -310,18 +529,30 @@ class DriveGame extends ChangeNotifier {
     const w = 256, h = 64;
     final rec = ui.PictureRecorder();
     final c = Canvas(rec);
-    c.drawRect(const Rect.fromLTWH(0, 0, 256, 64), Paint()..color = const Color(0xFF1155B5));
-    c.drawRect(const Rect.fromLTWH(4, 4, 248, 56), Paint()..color = const Color(0xFFFFFFFF));
+    c.drawRect(
+      const Rect.fromLTWH(0, 0, 256, 64),
+      Paint()..color = const Color(0xFF1155B5),
+    );
+    c.drawRect(
+      const Rect.fromLTWH(4, 4, 248, 56),
+      Paint()..color = const Color(0xFFFFFFFF),
+    );
     final tp = TextPainter(
       text: const TextSpan(
         text: 'AUTO-ÉCOLE',
-        style: TextStyle(color: Color(0xFF1155B5), fontSize: 38, fontWeight: FontWeight.w900),
+        style: TextStyle(
+          color: Color(0xFF1155B5),
+          fontSize: 38,
+          fontWeight: FontWeight.w900,
+        ),
       ),
       textDirection: TextDirection.ltr,
     )..layout();
     tp.paint(c, Offset((w - tp.width) / 2, (h - tp.height) / 2));
     final img = await rec.endRecording().toImage(w, h);
-    final data = await img.toByteData(format: ui.ImageByteFormat.rawStraightRgba);
+    final data = await img.toByteData(
+      format: ui.ImageByteFormat.rawStraightRgba,
+    );
     img.dispose();
     final tex = Texture2D.fromPixels(Uint8List.view(data!.buffer), w, h);
     final face = PhysicallyBasedMaterial()
@@ -333,12 +564,16 @@ class DriveGame extends ChangeNotifier {
     // Two sloped faces (front and back) on a small white box.
     final quad = _quad(1.0, 0.25);
     return Node(name: 'school-sign')
-      ..add(Node(mesh: Mesh(CuboidGeometry(vm.Vector3(1.0, 0.26, 0.36)), white))
-        ..position = vm.Vector3(0, 0.13, 0))
+      ..add(
+        Node(mesh: Mesh(CuboidGeometry(vm.Vector3(1.0, 0.26, 0.36)), white))
+          ..position = vm.Vector3(0, 0.13, 0),
+      )
       ..add(Node(mesh: Mesh(quad, face))..position = vm.Vector3(0, 0.13, 0.185))
-      ..add(Node(mesh: Mesh(quad, face))
-        ..position = vm.Vector3(0, 0.13, -0.185)
-        ..rotation = vm.Quaternion.axisAngle(vm.Vector3(0, 1, 0), math.pi));
+      ..add(
+        Node(mesh: Mesh(quad, face))
+          ..position = vm.Vector3(0, 0.13, -0.185)
+          ..rotation = vm.Quaternion.axisAngle(vm.Vector3(0, 1, 0), math.pi),
+      );
   }
 
   /// Quad facing +Z of [w]×[h], readable from the +Z side.
@@ -394,7 +629,7 @@ class DriveGame extends ChangeNotifier {
       fogEnabled: true,
       fogMode: FogMode.linear,
       fogStart: 180,
-      fogEnd: lite ? 480 : 650,
+      fogEnd: lite ? 420 : 650,
       fogMaxOpacity: 0.8,
     );
     scene.skybox = Skybox(_sky);
@@ -408,9 +643,9 @@ class DriveGame extends ChangeNotifier {
       scene.renderQuality
         ..adaptive = true
         ..targetFrameRate = hq ? 50 : 55
-        ..minRenderScale = 0.6;
+        ..minRenderScale = 0.5;
       if (!hq) scene.antiAliasingMode = AntiAliasingMode.fxaa;
-      _projection.far = hq ? 900 : 520;
+      _projection.far = hq ? 900 : 440;
     }
   }
 
@@ -449,20 +684,46 @@ class DriveGame extends ChangeNotifier {
     }
     final elev = k.elev * vm.degrees2Radians;
     const az = 2.2;
-    vm.Vector3 dirAt(double e) => vm.Vector3(math.cos(e) * math.sin(az), math.sin(e), math.cos(e) * math.cos(az));
+    vm.Vector3 dirAt(double e) => vm.Vector3(
+      math.cos(e) * math.sin(az),
+      math.sin(e),
+      math.cos(e) * math.cos(az),
+    );
     _sky
       ..zenithColor = k.zenith
       ..horizonColor = k.horizon
       ..groundColor = k.fog * 0.5
       ..sunDirection = dirAt(elev)
       ..sunColor = k.sun;
-    final dir = elev > 0 ? dirAt(math.max(elev, 14 * vm.degrees2Radians)) : (vm.Vector3(0.4, 0.7, -0.6)..normalize());
+    final dir = elev > 0
+        ? dirAt(math.max(elev, 14 * vm.degrees2Radians))
+        : (vm.Vector3(0.4, 0.7, -0.6)..normalize());
     _sun
       ..direction = -dir
       ..intensity = k.light
-      ..color = k.lamps > 0.7 ? vm.Vector3(0.55, 0.65, 1) : vm.Vector3(1, 0.95, 0.86);
+      ..color = k.lamps > 0.7
+          ? vm.Vector3(0.55, 0.65, 1)
+          : vm.Vector3(1, 0.95, 0.86);
     scene.environmentIntensity = k.env;
     scene.fog.color = k.fog;
+    final r = _rainLevel;
+    if (r > 0) {
+      // Low grey clouds, mist and dim light.
+      final grey = vm.Vector3(0.5, 0.54, 0.56) * (0.35 + 0.65 * k.env.clamp(0.0, 1.0));
+      _sky
+        ..zenithColor = k.zenith + (grey * 0.8 - k.zenith) * (0.85 * r)
+        ..horizonColor = k.horizon + (grey - k.horizon) * (0.85 * r)
+        ..sunColor = k.sun * (1 - 0.7 * r);
+      _sun.intensity = k.light * (1 - 0.5 * r);
+      scene.fog.color = k.fog + (grey - k.fog) * r;
+      scene.fog.start = 180 - 150 * r;
+      scene.fog.end = 650 - 380 * r;
+      scene.fog.maxOpacity = 0.8 + 0.15 * r;
+    } else {
+      scene.fog.start = 180;
+      scene.fog.end = GameAssets.mobile && !app.highQuality ? 480 : 650;
+      scene.fog.maxOpacity = 0.8;
+    }
     scene.exposure = k.env < 0.6 ? 1.0 + (1 - k.env) * 0.7 : 0.95;
     final head = 2 + k.lamps * 10;
     assets.headlight.emissiveFactor = vm.Vector4(head, head, head * 0.9, 1);
@@ -489,10 +750,8 @@ class DriveGame extends ChangeNotifier {
     notifyListeners();
   }
 
-  void toggleCamera() {
-    cam = CamMode.values[(cam.index + 1) % CamMode.values.length];
-    notifyListeners();
-  }
+  void toggleCamera() =>
+      setCamera(CamMode.values[(cam.index + 1) % CamMode.values.length]);
 
   void setIndicator(int dir) {
     indicator = indicator == dir ? 0 : dir;
@@ -507,7 +766,12 @@ class DriveGame extends ChangeNotifier {
 
   void toggleReverse() {
     if (speed.abs() > 0.6) {
-      say(app.tr('Arrête-toi avant de changer de sens de marche', 'Stop before changing gear'));
+      say(
+        app.tr(
+          'Arrête-toi avant de changer de sens de marche',
+          'Stop before changing gear',
+        ),
+      );
       return;
     }
     reverse = !reverse;
@@ -528,9 +792,16 @@ class DriveGame extends ChangeNotifier {
 
   /// Shows [text] on screen with a chime ([sfx]) and reads it aloud when
   /// the voice is on.
-  void say(String text, {Color color = const Color(0xFFFFFFFF), double time = 2.6, Sfx? sfx}) {
+  void say(
+    String text, {
+    Color color = const Color(0xFFFFFFFF),
+    double time = 2.6,
+    Sfx? sfx,
+  }) {
     _show(text, color, time);
-    sound.play(sfx ?? (color == const Color(0xFF69F0AE) ? Sfx.success : Sfx.info));
+    sound.play(
+      sfx ?? (color == const Color(0xFF69F0AE) ? Sfx.success : Sfx.info),
+    );
     sound.speak(text);
   }
 
@@ -560,21 +831,39 @@ class DriveGame extends ChangeNotifier {
     String? stop;
     if (s == Severity.serious) {
       if (n >= maxSerious) {
-        stop = app.tr('3 fautes graves : la conduite est arrêtée.', '3 serious faults: the drive is stopped.');
+        stop = app.tr(
+          '3 fautes graves : la conduite est arrêtée.',
+          '3 serious faults: the drive is stopped.',
+        );
       } else if (n == maxSerious - 1) {
-        warn = app.tr('Dernier avertissement : faute grave $n/$maxSerious.', 'Last warning: serious fault $n/$maxSerious.');
+        warn = app.tr(
+          'Dernier avertissement : faute grave $n/$maxSerious.',
+          'Last warning: serious fault $n/$maxSerious.',
+        );
       } else {
-        warn = app.tr('Avertissement : faute grave $n/$maxSerious. À $maxSerious, la conduite s\'arrête.',
-            'Warning: serious fault $n/$maxSerious. At $maxSerious, the drive stops.');
+        warn = app.tr(
+          'Avertissement : faute grave $n/$maxSerious. À $maxSerious, la conduite s\'arrête.',
+          'Warning: serious fault $n/$maxSerious. At $maxSerious, the drive stops.',
+        );
       }
     } else if (s == Severity.minor) {
       if (n >= maxMinor) {
-        stop = app.tr('5 fautes légères : la conduite est arrêtée.', '5 minor faults: the drive is stopped.');
+        stop = app.tr(
+          '5 fautes légères : la conduite est arrêtée.',
+          '5 minor faults: the drive is stopped.',
+        );
       } else if (n >= maxMinor - 2) {
-        warn = app.tr('Attention : faute légère $n/$maxMinor.', 'Careful: minor fault $n/$maxMinor.');
+        warn = app.tr(
+          'Attention : faute légère $n/$maxMinor.',
+          'Careful: minor fault $n/$maxMinor.',
+        );
       }
     }
-    _show('${app.t(s.label)} : ${app.t(label)}${warn == null ? '' : '\n$warn'}', color, warn == null ? 3.2 : 4.2);
+    _show(
+      '${app.t(s.label)} : ${app.t(label)}${warn == null ? '' : '\n$warn'}',
+      color,
+      warn == null ? 3.2 : 4.2,
+    );
     sound.play(switch (s) {
       Severity.minor => Sfx.faultMinor,
       Severity.serious => Sfx.faultSerious,
@@ -593,14 +882,27 @@ class DriveGame extends ChangeNotifier {
     score = sc;
     phase = DrivePhase.result;
     if (!practice && course.recordsStage) {
-      app.record(course.stage, success: ok, score: sc, perfect: ok && faults.isEmpty && course.stage == Stage.city);
+      app.record(
+        course.stage,
+        success: ok,
+        score: sc,
+        perfect: ok && faults.isEmpty && course.stage == Stage.city,
+      );
     }
     course.finished(this);
-    if (!practice) competitionPoints = Competition.instance.report(score: sc, passed: ok);
+    if (!practice)
+      competitionPoints = Competition.instance.report(score: sc, passed: ok);
     sound
       ..stopEngine()
       ..play(ok ? Sfx.pass : Sfx.fail)
-      ..speak(ok ? app.tr("Bravo, c'est réussi !", 'Well done, you passed!') : app.tr("Dommage, ce n'est pas réussi.", 'Sorry, not passed this time.'));
+      ..speak(
+        ok
+            ? app.tr("Bravo, c'est réussi !", 'Well done, you passed!')
+            : app.tr(
+                "Dommage, ce n'est pas réussi.",
+                'Sorry, not passed this time.',
+              ),
+      );
     notifyListeners();
   }
 
@@ -633,6 +935,7 @@ class DriveGame extends ChangeNotifier {
       final hit = course.collideStatic(this);
       if (hit != null) _bump(pos - before);
       _collideObstacles();
+      _collideProps();
     } else {
       speed *= math.max(0, 1 - dt * 3);
       course.update(this, phase == DrivePhase.result ? dt : 0);
@@ -665,7 +968,12 @@ class DriveGame extends ChangeNotifier {
           _overCool = 8;
           sound
             ..play(Sfx.overLimit)
-            ..speak(app.tr('Attention : vitesse limitée à $limit.', 'Caution: speed limit $limit.'));
+            ..speak(
+              app.tr(
+                'Attention : vitesse limitée à $limit.',
+                'Caution: speed limit $limit.',
+              ),
+            );
         }
       } else if (kmh < limit) {
         _over = false;
@@ -676,13 +984,20 @@ class DriveGame extends ChangeNotifier {
       _gpsTimer = 0;
       final gd = course.guidance;
       final d = gd?.distance;
-      if (gd != null && d != null && (gd.turn == 1 || gd.turn == -1 || gd.turn == 2)) {
+      if (gd != null &&
+          d != null &&
+          (gd.turn == 1 || gd.turn == -1 || gd.turn == 2)) {
         final key = '${gd.text}|${gd.street}';
         if (d < 70 && key != _gpsKey) {
           _gpsKey = key;
           final m = math.max(10, (d / 10).round() * 10);
-          final street = gd.street == null || gd.street!.isEmpty ? '' : ', ${gd.street}';
-          sound.speak('${app.tr('Dans $m mètres', 'In $m metres')}, ${gd.text}$street', gps: true);
+          final street = gd.street == null || gd.street!.isEmpty
+              ? ''
+              : ', ${gd.street}';
+          sound.speak(
+            '${app.tr('Dans $m mètres', 'In $m metres')}, ${gd.text}$street',
+            gps: true,
+          );
         }
       }
     }
@@ -695,7 +1010,9 @@ class DriveGame extends ChangeNotifier {
     final v = speed;
     if (gas) {
       if (!reverse) {
-        a += v < 0 ? 6 : vehicle.accel * (1 - v / vehicle.topSpeed).clamp(0.0, 1.0) + 0.3;
+        a += v < 0
+            ? 6
+            : vehicle.accel * (1 - v / vehicle.topSpeed).clamp(0.0, 1.0) + 0.3;
       } else {
         a -= v > 0 ? 6 : (v > -4.2 ? 1.6 : 0);
       }
@@ -706,14 +1023,21 @@ class DriveGame extends ChangeNotifier {
       final res = 0.25 + 0.00045 * v * v + (gas ? 0 : 0.35);
       a -= v.sign * math.min(res, v.abs() / math.max(dt, 1e-4));
     }
+    // Gravity on a slope: slows down uphill, speeds up downhill (brake!).
+    // Parked (no gas, stopped) the brake holds the vehicle.
+    if (!Ground.flat && (gas || speed.abs() > 0.3)) {
+      final g = Ground.grade(pos, forward, math.max(1.0, halfLength * 0.8));
+      a -= 9.81 * g * 0.75;
+    }
     speed += a * dt;
     if (!gas && speed.abs() < 0.05) speed = 0;
 
     // Steering: wheel angle limited more at speed.
-    final input = (right ? 1.0 : 0.0) - (left ? 1.0 : 0.0);
+    final keys = (right ? 1.0 : 0.0) - (left ? 1.0 : 0.0);
+    final input = keys != 0 ? keys : (tilt ?? 0.0);
     final maxSteer = 0.58 / (1 + speed.abs() * speed.abs() * 0.004);
     final target = input * maxSteer;
-    final rate = input == 0 ? 2.6 : 1.6;
+    final rate = input.abs() < 0.02 ? 2.6 : (tilt != null && keys == 0 ? 2.2 : 1.6);
     steer += (target - steer).clamp(-rate * dt, rate * dt);
     heading += speed / wheelBase * math.tan(steer) * dt;
     pos += forward * (speed * dt);
@@ -749,7 +1073,8 @@ class DriveGame extends ChangeNotifier {
   }
 
   /// Crash sound for a hit handled by a course (another road user...).
-  void crashSound(double impact) => sound.play(impact > 4 ? Sfx.crash : Sfx.bump, gap: 0.6);
+  void crashSound(double impact) =>
+      sound.play(impact > 4 ? Sfx.crash : Sfx.bump, gap: 0.6);
 
   /// Circle positions approximating the car body.
   List<vm.Vector2> get bodyCircles {
@@ -781,23 +1106,56 @@ class DriveGame extends ChangeNotifier {
     }
   }
 
+  double _propCool = 0;
+
+  /// Poles, trees, lamps: solid, the vehicle stops against them.
+  void _collideProps() {
+    _propCool = math.max(0, _propCool - 1 / 60);
+    final circles = bodyCircles;
+    for (final (c0, r0) in course.propsNear(pos)) {
+      for (final c in circles) {
+        final d = c - c0;
+        final dist = d.length;
+        final min = bodyRadius + r0;
+        if (dist >= min) continue;
+        final push = dist > 1e-6 ? d / dist * (min - dist) : forward * -(min);
+        final impact = speed.abs();
+        pos += push;
+        _bump(push);
+        if (impact > 2 && _propCool <= 0) {
+          _propCool = 3;
+          course.propHit(this, impact);
+        }
+        break;
+      }
+    }
+  }
+
   // ------------------------------------------------------------ visuals
 
   void _pose(double dt) {
     _wheelSpin += speed * dt / 0.36;
     car.setWheelSpin(_wheelSpin);
+    _rainFollow();
     final accel = dt > 0 ? (speed - _prevSpeed) / dt : 0.0;
     _prevSpeed = speed;
     final lat = speed * speed / wheelBase * math.tan(steer);
-    _bodyPitch += ((-accel * 0.006).clamp(-0.04, 0.05) - _bodyPitch) * math.min(1, dt * 6);
-    _bodyRoll += ((lat * 0.006).clamp(-0.05, 0.05) - _bodyRoll) * math.min(1, dt * 6);
-    car.root
-      ..position = vm.Vector3(pos.x, 0, pos.y)
-      ..rotation = vm.Quaternion.axisAngle(vm.Vector3(0, 1, 0), heading);
+    _bodyPitch +=
+        ((-accel * 0.006).clamp(-0.04, 0.05) - _bodyPitch) *
+        math.min(1, dt * 6);
+    final twoWheels = vehicle.kind == PlayerVehicleKind.moto || vehicle.kind == PlayerVehicleKind.bike;
+    // A car's body rolls out of the bend; a moto or a bicycle leans into it.
+    final rollTarget = twoWheels ? -math.atan(lat / 9.81).clamp(-0.45, 0.45) : (lat * 0.006).clamp(-0.05, 0.05);
+    _bodyRoll += (rollTarget - _bodyRoll) * math.min(1, dt * 6);
+    // On the ground, tilted with the slope of the road.
+    Ground.pose(car.root, pos, heading, reach: math.max(1.0, halfLength * 0.8));
     car.bodyNode.rotation =
-        vm.Quaternion.axisAngle(vm.Vector3(1, 0, 0), _bodyPitch) * vm.Quaternion.axisAngle(vm.Vector3(0, 0, 1), _bodyRoll);
+        vm.Quaternion.axisAngle(vm.Vector3(1, 0, 0), _bodyPitch) *
+        vm.Quaternion.axisAngle(vm.Vector3(0, 0, 1), _bodyRoll);
     final blink = (time * 2.8).floor().isEven;
-    if ((hazards || indicator != 0) && phase == DrivePhase.driving && blink != _blinkWas) {
+    if ((hazards || indicator != 0) &&
+        phase == DrivePhase.driving &&
+        blink != _blinkWas) {
       sound.play(blink ? Sfx.tick : Sfx.tock, volume: 0.7, gap: 0.05);
     }
     _blinkWas = blink;
@@ -814,6 +1172,207 @@ class DriveGame extends ChangeNotifier {
     super.dispose();
   }
 
+  /// Dashboard, steering wheel, gauges and windscreen pillars seen from the
+  /// driver's seat (handlebars and a speedometer on two wheels).
+  Node _buildCockpit() {
+    final dark = pbr(0.06, 0.06, 0.07, rough: 0.7);
+    final trim = pbr(0.16, 0.16, 0.18, rough: 0.5);
+    final dial = pbr(0.9, 0.9, 0.95, rough: 0.4)
+      ..emissiveFactor = vm.Vector4(0.25, 0.3, 0.4, 1);
+    final chrome = pbr(0.75, 0.75, 0.78, rough: 0.25, metal: 0.9);
+    final n = Node(name: 'cockpit');
+    final (sx, sy, sz) = vehicle.seat;
+    Node part(
+      Geometry g,
+      Material m,
+      double x,
+      double y,
+      double z, {
+      vm.Quaternion? rot,
+      vm.Vector3? scale,
+    }) {
+      final p = Node(mesh: Mesh(g, m))..position = vm.Vector3(x, y, z);
+      if (rot != null) p.rotation = rot;
+      if (scale != null) p.scale = scale;
+      return p;
+    }
+
+    final tilt = vm.Quaternion.axisAngle(vm.Vector3(1, 0, 0), -1.15);
+    switch (vehicle.kind) {
+      case PlayerVehicleKind.moto || PlayerVehicleKind.bike:
+        // Handlebars with grips, and a small round speedometer (moto).
+        final bar = CylinderGeometry(
+          bottomRadius: 0.018,
+          topRadius: 0.018,
+          height: 0.7,
+          radialSegments: 8,
+        );
+        final side = vm.Quaternion.axisAngle(vm.Vector3(0, 0, 1), math.pi / 2);
+        n.add(part(bar, chrome, 0, sy + 0.42, sz + 0.55, rot: side));
+        for (final x in [-0.33, 0.33]) {
+          n.add(
+            part(
+              CylinderGeometry(
+                bottomRadius: 0.025,
+                topRadius: 0.025,
+                height: 0.12,
+                radialSegments: 8,
+              ),
+              dark,
+              x,
+              sy + 0.42,
+              sz + 0.55,
+              rot: side,
+            ),
+          );
+        }
+        if (vehicle.kind == PlayerVehicleKind.moto) {
+          n.add(
+            part(
+              CylinderGeometry(
+                bottomRadius: 0.07,
+                topRadius: 0.07,
+                height: 0.04,
+                radialSegments: 16,
+              ),
+              dial,
+              0,
+              sy + 0.5,
+              sz + 0.62,
+              rot: vm.Quaternion.axisAngle(vm.Vector3(1, 0, 0), 1.1),
+            ),
+          );
+        }
+      default:
+        final w = math.min(1.75, vehicle.halfWidth * 1.8);
+        final ahead = sz + 0.62;
+        // Dashboard and its top.
+        n
+          ..add(
+            part(
+              CuboidGeometry(vm.Vector3(w, 0.3, 0.55)),
+              dark,
+              0,
+              sy + 0.1,
+              ahead + 0.2,
+            ),
+          )
+          ..add(
+            part(
+              CuboidGeometry(vm.Vector3(w, 0.05, 0.32)),
+              trim,
+              0,
+              sy + 0.27,
+              ahead + 0.08,
+            ),
+          )
+          // Instrument cluster facing the driver.
+          ..add(
+            part(
+              CuboidGeometry(vm.Vector3(0.42, 0.14, 0.04)),
+              dial,
+              sx,
+              sy + 0.3,
+              ahead - 0.04,
+              rot: vm.Quaternion.axisAngle(vm.Vector3(1, 0, 0), -0.35),
+            ),
+          )
+          // Centre console with the radio.
+          ..add(
+            part(
+              CuboidGeometry(vm.Vector3(0.3, 0.36, 0.5)),
+              trim,
+              0,
+              sy - 0.08,
+              ahead - 0.15,
+            ),
+          )
+          ..add(
+            part(
+              CuboidGeometry(vm.Vector3(0.22, 0.08, 0.02)),
+              dial,
+              0,
+              sy + 0.12,
+              ahead - 0.08,
+            ),
+          );
+        // Steering wheel: rim, hub and spokes, tilted toward the driver.
+        final wheel = Node()
+          ..position = vm.Vector3(sx, sy + 0.24, ahead - 0.24)
+          ..rotation = tilt;
+        wheel
+          ..add(
+            Node(
+              mesh: Mesh(
+                TorusGeometry(
+                  radius: 0.19,
+                  tubeRadius: 0.022,
+                  radialSegments: 28,
+                  tubularSegments: 8,
+                ),
+                dark,
+              ),
+            ),
+          )
+          ..add(
+            Node(
+              mesh: Mesh(
+                CylinderGeometry(
+                  bottomRadius: 0.055,
+                  topRadius: 0.055,
+                  height: 0.05,
+                  radialSegments: 12,
+                ),
+                trim,
+              ),
+            ),
+          )
+          ..add(
+            Node(
+              mesh: Mesh(CuboidGeometry(vm.Vector3(0.36, 0.02, 0.03)), trim),
+            ),
+          );
+        n.add(wheel);
+        _wheelNode = wheel;
+        // Windscreen pillars and the roof edge frame the view.
+        for (final x in [-w / 2, w / 2]) {
+          n.add(
+            part(
+              CuboidGeometry(vm.Vector3(0.07, 0.7, 0.07)),
+              dark,
+              x * 0.97,
+              sy + 0.5,
+              ahead + 0.05,
+              rot: vm.Quaternion.axisAngle(vm.Vector3(1, 0, 0), 0.45),
+            ),
+          );
+        }
+        n
+          ..add(
+            part(
+              CuboidGeometry(vm.Vector3(w, 0.07, 0.1)),
+              dark,
+              0,
+              sy + 0.78,
+              ahead - 0.2,
+            ),
+          )
+          // Rear-view mirror.
+          ..add(
+            part(
+              CuboidGeometry(vm.Vector3(0.24, 0.07, 0.03)),
+              chrome,
+              0,
+              sy + 0.68,
+              ahead - 0.25,
+            ),
+          );
+    }
+    return n;
+  }
+
+  Node? _wheelNode;
+
   void _updateCamera(double dt, {bool snap = false}) {
     final k = snap ? 1.0 : math.min(1.0, dt * 3.5);
     var hd = heading - _camHeading;
@@ -824,20 +1383,73 @@ class DriveGame extends ChangeNotifier {
       hd += 2 * math.pi;
     }
     _camHeading += hd * k;
-    final f = vm.Vector2(math.sin(_camHeading), math.cos(_camHeading));
+    // Chase view: after a look around, the camera swings back behind the
+    // vehicle once the player drives on.
+    _sinceDrag += dt;
+    if (!freeLook &&
+        !_dragging &&
+        cam == CamMode.chase &&
+        _sinceDrag > 2.5 &&
+        speed.abs() > 3) {
+      lookYaw *= math.max(0, 1 - dt * 1.5);
+      lookPitch *= math.max(0, 1 - dt * 1.5);
+    }
+    _pedal.roll(speed.abs() * dt);
+    // The steering wheel follows the front wheels.
+    _wheelNode?.rotation =
+        vm.Quaternion.axisAngle(vm.Vector3(1, 0, 0), -1.15) *
+        vm.Quaternion.axisAngle(vm.Vector3(0, 1, 0), -steer * 4);
+    final yaw = _camHeading + lookYaw;
+    final f = vm.Vector2(math.sin(yaw), math.cos(yaw));
     late vm.Vector3 eye, target;
+    var smooth = true;
     switch (cam) {
       case CamMode.chase:
-        final back = vehicle.camBack * (reverse ? 0.88 : 1.0);
-        eye = vm.Vector3(pos.x - f.x * back, vehicle.camHeight, pos.y - f.y * back);
+        final back = vehicle.camBack * (reverse ? 0.88 : 1.0) * camZoom;
+        final up = math.sin(lookPitch) * back;
+        final height = vehicle.camHeight * (0.7 + 0.3 * camZoom);
+        eye = vm.Vector3(
+          pos.x - f.x * back,
+          height + math.max(-height + 0.6, up),
+          pos.y - f.y * back,
+        );
         target = vm.Vector3(pos.x + f.x * 6, 1.0, pos.y + f.y * 6);
         _projection.fovRadiansY = (58 + kmh / 60 * 8) * vm.degrees2Radians;
+      case CamMode.cockpit:
+        // From the driver's eyes, inside the vehicle: turns with the body
+        // (pitch and roll included) and looks around freely.
+        final (sx, sy, sz) = vehicle.seat;
+        final local = vm.Vector3(sx, sy + vehicle.eyeAboveSeat, sz);
+        eye = car.bodyNode.globalTransform.transformed3(local);
+        final h = heading + lookYaw;
+        final dir = vm.Vector3(
+          math.sin(h) * math.cos(lookPitch - 0.08),
+          math.sin(lookPitch - 0.08),
+          math.cos(h) * math.cos(lookPitch - 0.08),
+        );
+        target = eye + dir * 20;
+        _projection.fovRadiansY = 72 * vm.degrees2Radians;
+        smooth = false;
       case CamMode.hood:
         final fw = forward;
-        final ahead = vehicle.kind == PlayerVehicleKind.car ? 0.9 : vehicle.halfLength * 0.7;
-        eye = vm.Vector3(pos.x + fw.x * ahead, vehicle.eyeHeight, pos.y + fw.y * ahead);
-        target = eye + vm.Vector3(fw.x * 25, -1.2, fw.y * 25);
+        final ahead = vehicle.kind == PlayerVehicleKind.car
+            ? 0.9
+            : vehicle.halfLength * 0.7;
+        eye = vm.Vector3(
+          pos.x + fw.x * ahead,
+          vehicle.eyeHeight,
+          pos.y + fw.y * ahead,
+        );
+        final h = heading + lookYaw;
+        target =
+            eye +
+            vm.Vector3(
+              math.sin(h) * 25,
+              -1.2 + lookPitch * 25,
+              math.cos(h) * 25,
+            );
         _projection.fovRadiansY = 66 * vm.degrees2Radians;
+        smooth = false;
       case CamMode.aerial:
         // Bird's-eye view of the real city around the car.
         eye = vm.Vector3(pos.x - f.x * 70, 95, pos.y - f.y * 70);
@@ -848,7 +1460,16 @@ class DriveGame extends ChangeNotifier {
         target = vm.Vector3(pos.x + f.x * 2, 0, pos.y + f.y * 2);
         _projection.fovRadiansY = 55 * vm.degrees2Radians;
     }
-    if (cam == CamMode.hood || _camEye == null || snap) {
+    if (cam != CamMode.cockpit && !Ground.flat) {
+      // Follow the road up and down; never under the hillside.
+      final gy = Ground.atV(pos);
+      eye = vm.Vector3(eye.x, eye.y + gy, eye.z);
+      target = vm.Vector3(target.x, target.y + gy, target.z);
+      final under = Ground.at(eye.x, eye.z) + 1.2;
+      if (eye.y < under) eye = vm.Vector3(eye.x, under, eye.z);
+    }
+    _projection.near = cam == CamMode.cockpit ? 0.05 : 0.1;
+    if (!smooth || _camEye == null || snap || _dragging) {
       _camEye = eye;
     } else {
       _camEye = _camEye! + (eye - _camEye!) * math.min(1.0, dt * 8);

@@ -17,6 +17,8 @@ enum Sfx {
   success,
   pass,
   fail,
+  click, // menu button tap
+  select, // pick an item (city on the map, vehicle...)
 }
 
 const sampleRate = 22050;
@@ -90,6 +92,15 @@ List<Object> _recipe(Sfx s) => switch (s) {
     _Tone(0.22, 0.22, 330, wave: _Wave.triangle, vol: 0.4),
     _Tone(0.44, 0.55, 262, f1: 247, wave: _Wave.triangle, vol: 0.4, decay: true),
   ],
+  Sfx.click => const [
+    _Tone(0, 0.06, 880, f1: 1320, wave: _Wave.triangle, vol: 0.32, decay: true),
+    _Tone(0, 0.05, 1760, vol: 0.08, decay: true),
+  ],
+  Sfx.select => const [
+    _Tone(0, 0.07, 660, wave: _Wave.triangle, vol: 0.32),
+    _Tone(0.07, 0.16, 990, wave: _Wave.triangle, vol: 0.34, decay: true),
+    _Tone(0.07, 0.16, 1980, vol: 0.06, decay: true),
+  ],
 };
 
 double _osc(_Wave w, double phase) {
@@ -137,8 +148,14 @@ Float32List render(Sfx s) {
       }
     }
   }
+  // Louder on phones: bring every effect up to the same strong peak.
+  var peak = 0.0;
+  for (final v in out) {
+    peak = math.max(peak, v.abs());
+  }
+  final gain = peak > 0 ? 0.92 / peak : 1.0;
   for (var i = 0; i < out.length; i++) {
-    out[i] = out[i].clamp(-1.0, 1.0);
+    out[i] = (out[i] * gain).clamp(-1.0, 1.0);
   }
   return out;
 }

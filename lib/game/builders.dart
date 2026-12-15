@@ -898,13 +898,20 @@ class VanModel extends Vehicle {
 
 /// A motorbike with its rider. Nose along +Z, length 2.
 class MotoModel extends Vehicle {
-  MotoModel(super.a, PhysicallyBasedMaterial body, PhysicallyBasedMaterial shirt) {
+  /// [rider]: a person astride (from the people kit); without one, a simple
+  /// block figure is drawn.
+  MotoModel(super.a, PhysicallyBasedMaterial body, PhysicallyBasedMaterial shirt, {Node? rider}) {
+    if (rider != null) {
+      root.add(rider);
+    } else {
+      root
+        ..add(_part(a.unitBox, shirt, 0, 1.2, -0.15, scale: vm.Vector3(0.42, 0.62, 0.28)))
+        ..add(_part(a.crownGeo, a.trim, 0, 1.68, -0.1, scale: vm.Vector3.all(0.14)));
+    }
     root
       ..add(_part(a.unitBox, body, 0, 0.62, 0.05, scale: vm.Vector3(0.32, 0.35, 1.1)))
       ..add(_part(a.unitBox, a.trim, 0, 0.82, -0.3, scale: vm.Vector3(0.3, 0.1, 0.7)))
       ..add(_part(a.unitBox, a.chrome, 0, 0.95, 0.62, scale: vm.Vector3(0.7, 0.04, 0.04)))
-      ..add(_part(a.unitBox, shirt, 0, 1.2, -0.15, scale: vm.Vector3(0.42, 0.62, 0.28)))
-      ..add(_part(a.crownGeo, a.trim, 0, 1.68, -0.1, scale: vm.Vector3.all(0.14)))
       ..add(_part(a.lightBox, a.headlight, 0, 0.85, 0.66, scale: vm.Vector3(0.4, 1, 1)))
       ..add(tailLight(a.lightBox, 0, 0.75, -0.68))
       ..add(indicator(0.2, 0.75, -0.66))

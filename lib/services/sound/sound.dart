@@ -36,6 +36,21 @@ class Sound {
     _out.play(s, volume);
   }
 
+  /// Menu sound ([Sfx.click] on buttons, [Sfx.select] on a choice). Runs
+  /// from a tap, so it also unlocks audio; uses the wall clock because the
+  /// game clock only advances while driving.
+  void ui([Sfx s = Sfx.click]) {
+    unlock();
+    if (!_s.on || !_s.effects || !_out.ready) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (now - _lastUi < 60) return;
+    _lastUi = now;
+    _out.setVolume(_s.volume);
+    _out.play(s, 0.7);
+  }
+
+  int _lastUi = 0;
+
   /// Engine hum for the car going [kmh] with the pedal [gas] pressed.
   void engine(double kmh, {required bool gas}) {
     if (!_s.on || !_s.engine || !_out.ready) {

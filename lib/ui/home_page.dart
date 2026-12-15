@@ -1,3 +1,4 @@
+import 'settings_page.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -6,15 +7,16 @@ import '../drive/city_exam.dart';
 import '../drive/plateau.dart';
 import 'city_art.dart';
 import 'city_plan_page.dart';
+import 'agences_page.dart';
 import 'ads_page.dart';
 import 'garage_page.dart';
+import 'languages_page.dart';
 import 'licence_page.dart';
 import 'code_course_page.dart';
 import 'code_page.dart';
 import 'common.dart';
 import 'competition_page.dart';
 import 'music_page.dart';
-import 'sound_settings.dart';
 import 'courses_page.dart';
 import 'drive_page.dart';
 import 'gamification.dart';
@@ -22,6 +24,7 @@ import 'launch.dart';
 import 'pro_page.dart';
 import 'trips_page.dart';
 import 'world_map_page.dart';
+import '../world/regions.dart' show corridors;
 
 class HomePage extends StatelessWidget {
   const HomePage({super.key});
@@ -244,6 +247,13 @@ class HomePage extends StatelessWidget {
                         () => _go(context, const CoursesPage()),
                       ),
                       (
+                        Icons.translate_rounded,
+                        const Color(0xFF00A651),
+                        app.tr('Dans ta langue', 'In your language'),
+                        app.tr('Lingala, kituba, lari, vili…', 'Lingala, Kituba, Lari, Vili…'),
+                        () => _go(context, const LanguagesPage()),
+                      ),
+                      (
                         Icons.route_rounded,
                         Duo.blue,
                         app.tr('Plan & itinéraire', 'Plan & route'),
@@ -251,17 +261,24 @@ class HomePage extends StatelessWidget {
                         () => _go(context, CityPlanPage(city: app.city)),
                       ),
                       (
+                        Icons.directions_bus_rounded,
+                        const Color(0xFF2D9A5B),
+                        app.tr('Agences de bus', 'Bus agencies'),
+                        app.tr('Ocean du Nord, Nzoko', 'Ocean du Nord, Nzoko'),
+                        () => _go(context, const AgencesPage()),
+                      ),
+                      (
                         Icons.public,
                         const Color(0xFF00CDA6),
-                        app.tr('Carte Congo & RDC', 'Congo & DRC map'),
-                        app.tr('7 villes en 3D', '7 cities in 3D'),
+                        app.tr('Carte du Congo', 'Congo map'),
+                        app.tr('4 villes en 3D', '4 cities in 3D'),
                         () => _go(context, const WorldMapPage()),
                       ),
                       (
                         Icons.alt_route,
                         Duo.yellow,
                         app.tr('Voyager', 'Road trips'),
-                        app.tr('Pointe-Noire → Brazzaville…', 'Pointe-Noire → Brazzaville…'),
+                        app.tr('${corridors.length} routes du Congo', '${corridors.length} roads of Congo'),
                         () => _go(context, const TripsPage()),
                       ),
                       (
@@ -295,27 +312,14 @@ class HomePage extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 18),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      FilterChip(
-                        avatar: Icon(app.highQuality ? Icons.hd : Icons.speed, size: 18),
-                        label: Text(app.highQuality ? app.tr('Graphismes : élevés', 'Graphics: high') : app.tr('Graphismes : rapides', 'Graphics: fast')),
-                        selected: app.highQuality,
-                        onSelected: (_) => app.toggleQuality(),
-                      ),
-                      ActionChip(
-                        avatar: Icon(app.sound.on ? Icons.volume_up : Icons.volume_off, size: 18),
-                        label: Text(app.tr('Sons', 'Sound')),
-                        onPressed: () => showSoundSettings(context),
-                      ),
-                      ActionChip(
-                        avatar: const Icon(Icons.restart_alt, size: 18),
-                        label: Text(app.tr('Remettre à zéro', 'Reset progress')),
-                        onPressed: () => _confirmReset(context),
-                      ),
-                    ],
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(foregroundColor: Colors.white, minimumSize: const Size(0, 52)),
+                      icon: const Icon(Icons.settings_rounded),
+                      label: Text(app.tr('Paramètres · compte, sons, partage, aide', 'Settings · account, sound, sharing, help')),
+                      onPressed: () => _go(context, const SettingsPage()),
+                    ),
                   ),
                   const SizedBox(height: 18),
                   Text(
@@ -335,26 +339,6 @@ class HomePage extends StatelessWidget {
       );
     },
   );
-
-  void _confirmReset(BuildContext context) {
-    showDialog<void>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: Text(app.tr('Tout recommencer ?', 'Start over?')),
-        content: Text(app.tr('Les étapes réussies seront effacées.', 'Passed stages will be cleared.')),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c), child: Text(app.tr('Annuler', 'Cancel'))),
-          FilledButton(
-            onPressed: () {
-              app.resetProgress();
-              Navigator.pop(c);
-            },
-            child: Text(app.tr('Effacer', 'Clear')),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
 
@@ -663,12 +647,15 @@ class _CityHero extends StatelessWidget {
                     top: 12,
                     right: 14,
                     child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        GestureDetector(
-                          onTap: onCity,
-                          child: _Pill(Icons.place, '${app.city.name}  ▾', color: brandRed),
+                        Flexible(
+                          child: GestureDetector(
+                            onTap: onCity,
+                            child: _Pill(Icons.place, '${app.city.name}  ▾', color: brandRed),
+                          ),
                         ),
-                        const Spacer(),
+                        const SizedBox(width: 8),
                         _Pill(Icons.star_rounded, app.tr('À la une', 'Featured'), color: brandYellow, dark: true),
                       ],
                     ),
@@ -719,9 +706,13 @@ class _CityHero extends StatelessWidget {
                       Expanded(
                         child: ChunkyButton(
                           onTap: onFree,
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [const Icon(Icons.play_arrow_rounded, size: 28), Text(app.tr('CONDUIRE', 'DRIVE'))],
+                          // Shrinks instead of overflowing on narrow phones.
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [const Icon(Icons.play_arrow_rounded, size: 28), Text(app.tr('CONDUIRE', 'DRIVE'))],
+                            ),
                           ),
                         ),
                       ),
@@ -731,13 +722,16 @@ class _CityHero extends StatelessWidget {
                           color: Duo.blue,
                           outlined: true,
                           onTap: examUnlocked ? onExam : () => _lockedInfo(context),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(examPassed ? Icons.verified : (examUnlocked ? Icons.assignment_turned_in_outlined : Icons.lock_outline), size: 22),
-                              const SizedBox(width: 6),
-                              Text(app.tr('EXAMEN', 'TEST')),
-                            ],
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(examPassed ? Icons.verified : (examUnlocked ? Icons.assignment_turned_in_outlined : Icons.lock_outline), size: 22),
+                                const SizedBox(width: 6),
+                                Text(app.tr('EXAMEN', 'TEST')),
+                              ],
+                            ),
                           ),
                         ),
                       ),
@@ -823,9 +817,13 @@ class _Pill extends StatelessWidget {
         children: [
           Icon(icon, size: 15, color: fg),
           const SizedBox(width: 4),
-          Text(
-            label,
-            style: TextStyle(color: fg, fontSize: 12.5, fontWeight: FontWeight.w800),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: fg, fontSize: 12.5, fontWeight: FontWeight.w800),
+            ),
           ),
         ],
       ),
@@ -851,7 +849,9 @@ class _Feature extends StatelessWidget {
       children: [
         Icon(icon, size: 15, color: brandYellow),
         const SizedBox(width: 5),
-        Text(label, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+        Flexible(
+          child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+        ),
       ],
     ),
   );

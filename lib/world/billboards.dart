@@ -23,6 +23,12 @@ class Billboard {
   final String? contact;
   final Uint8List? picture;
 
+  /// The "your ad here" board: its button opens the ad form.
+  bool get invite => identical(this, _yourAd);
+
+  /// Whether passing it offers a button (a client's contact, or the invite).
+  bool get actionable => invite || (contact != null && contact!.trim().isNotEmpty);
+
   /// A player's ad as a board.
   factory Billboard.of(UserAd ad) => Billboard(
     L(ad.title, ad.title),
@@ -42,6 +48,19 @@ void paintBoard(Canvas c, Size size, Billboard b, ui.Image? pic, Lang lang) {
   final w = size.width, h = size.height, k = w / 512;
   void text(String s, double fs, double y, Color color, FontWeight wt, {double left = 20, bool center = true, int lines = 2}) {
     if (s.isEmpty) return;
+    // Shrink the font until the text fits on one line (titles never wrap
+    // over the slogan).
+    final room = w - 2 * left * k;
+    for (var i = 0; i < 8; i++) {
+      final probe = TextPainter(
+        text: TextSpan(text: s, style: TextStyle(fontSize: fs * k, fontWeight: wt)),
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+      )..layout();
+      if (probe.width <= room) break;
+      fs *= math.max(0.6, room / probe.width * 0.98);
+    }
+    lines = 1;
     final tp = TextPainter(
       text: TextSpan(
         text: s,
@@ -74,7 +93,24 @@ void paintBoard(Canvas c, Size size, Billboard b, ui.Image? pic, Lang lang) {
     text(b.title.t(lang), 46, 256 - band - 98, const Color(0xFFFFFFFF), FontWeight.w900, center: false, lines: 1);
     text(b.line.t(lang), 24, 256 - band - 44, const Color(0xFFFFFFFF), FontWeight.w600, center: false, lines: 1);
   } else {
-    c.drawRect(Rect.fromLTWH(0, 0, w, h), Paint()..color = b.bg);
+    // Soft diagonal gradient, a light sheen and an accent stripe on the
+    // left: reads as a printed poster rather than a flat colour.
+    final hsl = HSLColor.fromColor(b.bg);
+    final darker = hsl.withLightness((hsl.lightness - 0.12).clamp(0.0, 1.0)).toColor();
+    c.drawRect(
+      Rect.fromLTWH(0, 0, w, h),
+      Paint()..shader = ui.Gradient.linear(Offset.zero, Offset(w, h), [b.bg, darker]),
+    );
+    c.drawPath(
+      Path()
+        ..moveTo(w * 0.62, 0)
+        ..lineTo(w * 0.80, 0)
+        ..lineTo(w * 0.55, h)
+        ..lineTo(w * 0.37, h)
+        ..close(),
+      Paint()..color = const Color(0x12FFFFFF),
+    );
+    c.drawRect(Rect.fromLTWH(0, 0, 12 * k, h), Paint()..color = b.accent);
     text(b.title.t(lang), contact == null ? 64 : 54, contact == null ? 40 : 22, b.fg, FontWeight.w900);
     text(b.line.t(lang), contact == null ? 34 : 28, contact == null ? 130 : 108, b.fg, FontWeight.w600);
   }
@@ -137,6 +173,10 @@ Future<Node> buildBillboards(
   vm.Vector2? near,
   double radius = 1500,
   List<UserAd> ads = const [],
+  void Function(vm.Vector2 at, double radius)? onProp,
+  /// Called for every board placed, with what it shows: the game offers a
+  /// "contact" button when the car passes a client's board.
+  void Function(vm.Vector2 at, Billboard b)? onBoard,
 }) async {
   final root = Node(name: 'billboards');
   final all = map.edges
@@ -146,6 +186,7 @@ Future<Node> buildBillboards(
   if (all.isEmpty) return root;
   final rng = math.Random(17);
   final big = all.where((e) => e.rank >= 3 && e.length > 90).toList()..shuffle(rng);
+  final wide = all.where((e) => e.rank >= 2 && e.length > 80).toList()..shuffle(rng);
   final mid = List.of(all)..shuffle(rng);
   final lite = !AppState.instance.highQuality;
   final boards = <Billboard>[...adSlots, ..._safety, ..._brands, _yourAd];
@@ -153,20 +194,23 @@ Future<Node> buildBillboards(
   // One texture per message, shared by every panel showing it.
   final mats = <int, PhysicallyBasedMaterial>{};
   final playerMats = <int, PhysicallyBasedMaterial>{};
+  Billboard? shown;
   Future<PhysicallyBasedMaterial> matFor(int i) async {
     if (players.isNotEmpty && i % 3 == 0) {
       final j = (i ~/ 3) % players.length;
+      shown = players[j];
       return playerMats[j] ??= await _material(players[j]);
     }
     final j = i - (players.isEmpty ? 0 : i ~/ 3 + 1);
+    shown = boards[j % boards.length];
     return mats[j % boards.length] ??= await _material(boards[j % boards.length]);
   }
 
   final face = signQuad(1);
   final post = CylinderGeometry(bottomRadius: 0.12, topRadius: 0.12, height: 1, radialSegments: 8);
-  final frame = CuboidGeometry(vm.Vector3(6.4, 3.4, 0.25));
-  final giantFrame = CuboidGeometry(vm.Vector3(12.8, 6.6, 0.5));
-  final smallFrame = CuboidGeometry(vm.Vector3(3.4, 1.8, 0.15));
+  final frame = CuboidGeometry(vm.Vector3(9.6, 5.0, 0.3));
+  final giantFrame = CuboidGeometry(vm.Vector3(24.8, 12.6, 0.7));
+  final smallFrame = CuboidGeometry(vm.Vector3(5.0, 2.6, 0.18));
   final placed = <vm.Vector2>[];
   var msg = 0;
 
@@ -183,10 +227,10 @@ Future<Node> buildBillboards(
       final side = rng.nextBool() ? 1.0 : -1.0;
       final right = vm.Vector2(d.y, -d.x) * side;
       // Behind the pavement, never over it.
-      final off = switch (kind) { _Kind.giant => 11.0, _Kind.board => 7.5, _Kind.pole => 5.0 };
+      final off = switch (kind) { _Kind.giant => 16.0, _Kind.board => 9.0, _Kind.pole => 5.5 };
       final at = c + right * (e.width / 2 + off);
-      final clear = switch (kind) { _Kind.giant => 8.0, _Kind.board => 3.0, _Kind.pole => 1.5 };
-      final half = switch (kind) { _Kind.giant => 7.0, _Kind.board => 3.5, _Kind.pole => 1.8 };
+      final clear = switch (kind) { _Kind.giant => 7.0, _Kind.board => 4.0, _Kind.pole => 2.0 };
+      final half = switch (kind) { _Kind.giant => 12.5, _Kind.board => 5.0, _Kind.pole => 2.6 };
       // Not on another street (a cross street, the other carriageway).
       final road = map.nearestEdge(at, radius: 30);
       if (road != null && road.dist < road.edge.width / 2 + half + 1.5) continue;
@@ -195,43 +239,49 @@ Future<Node> buildBillboards(
       }
       placed.add(c);
       final mat = await matFor(msg++);
+      if (shown != null) onBoard?.call(at, shown!);
       final look = (-d * side + (-right) * 0.6).normalized();
       final node = Node()
         ..position = vm.Vector3(at.x, 0, at.y)
         ..rotation = facing(look);
       switch (kind) {
         case _Kind.board:
-          for (final x in [-2.2, 2.2]) {
+          // 9 × 4.5 m poster on two 6 m legs.
+          for (final x in [-3.3, 3.3]) {
+            onProp?.call(at + vm.Vector2(look.y, -look.x) * x, 0.25);
             node.add(Node(mesh: Mesh(post, m.pole))
-              ..position = vm.Vector3(x, 2.5, -0.2)
-              ..scale = vm.Vector3(1, 5, 1));
+              ..position = vm.Vector3(x, 3.2, -0.25)
+              ..scale = vm.Vector3(1.4, 6.4, 1.4));
           }
           node
-            ..add(Node(mesh: Mesh(frame, m.darkBox))..position = vm.Vector3(0, 5.6, -0.15))
+            ..add(Node(mesh: Mesh(frame, m.darkBox))..position = vm.Vector3(0, 7.6, -0.18))
             ..add(Node(mesh: Mesh(face, mat))
-              ..position = vm.Vector3(0, 5.6, 0)
-              ..scale = vm.Vector3(6, 3, 1));
+              ..position = vm.Vector3(0, 7.6, 0)
+              ..scale = vm.Vector3(9, 4.5, 1));
         case _Kind.giant:
-          // Giant LED screen on two tall legs, lit up (the texture is emissive).
-          for (final x in [-4.5, 4.5]) {
+          // Giant LED screen (24 × 12 m) on two tall legs, lit up (the
+          // texture is emissive), seen from far down the avenue.
+          for (final x in [-8.5, 8.5]) {
+            onProp?.call(at + vm.Vector2(look.y, -look.x) * x, 0.4);
             node.add(Node(mesh: Mesh(post, m.pole))
-              ..position = vm.Vector3(x, 4.5, -0.4)
-              ..scale = vm.Vector3(2.2, 9, 2.2));
+              ..position = vm.Vector3(x, 6.5, -0.45)
+              ..scale = vm.Vector3(3.6, 13, 3.6));
           }
           node
-            ..add(Node(mesh: Mesh(giantFrame, m.darkBox))..position = vm.Vector3(0, 10.5, -0.3))
+            ..add(Node(mesh: Mesh(giantFrame, m.darkBox))..position = vm.Vector3(0, 18, -0.4))
             ..add(Node(mesh: Mesh(face, mat))
-              ..position = vm.Vector3(0, 10.5, 0)
-              ..scale = vm.Vector3(12, 6, 1));
+              ..position = vm.Vector3(0, 18, 0)
+              ..scale = vm.Vector3(24, 12, 1));
         case _Kind.pole:
+          onProp?.call(at, 0.12);
           node
             ..add(Node(mesh: Mesh(post, m.pole))
-              ..position = vm.Vector3(0, 1.8, -0.2)
-              ..scale = vm.Vector3(0.8, 3.6, 0.8))
-            ..add(Node(mesh: Mesh(smallFrame, m.darkBox))..position = vm.Vector3(0, 4.3, -0.12))
+              ..position = vm.Vector3(0, 2.2, -0.2)
+              ..scale = vm.Vector3(1, 4.4, 1))
+            ..add(Node(mesh: Mesh(smallFrame, m.darkBox))..position = vm.Vector3(0, 5.6, -0.14))
             ..add(Node(mesh: Mesh(face, mat))
-              ..position = vm.Vector3(0, 4.3, 0)
-              ..scale = vm.Vector3(3.2, 1.6, 1));
+              ..position = vm.Vector3(0, 5.6, 0)
+              ..scale = vm.Vector3(4.8, 2.4, 1));
       }
       root.add(node);
       n++;
@@ -239,10 +289,12 @@ Future<Node> buildBillboards(
   }
 
   // Boards everywhere along the avenues, poles on the smaller streets.
-  final k = count > 0 ? count : (lite ? 10 : 18);
-  await place(big, _Kind.giant, lite ? 2 : 4, 400);
-  await place(big, _Kind.board, k, 160);
-  await place(mid, _Kind.pole, lite ? 10 : 18, 90);
+  // Giant screens on every big avenue, boards on the main streets, panels
+  // on the poles all over town.
+  final k = count > 0 ? count : (lite ? 24 : 48);
+  await place(big, _Kind.giant, lite ? 6 : 14, 220);
+  await place(wide, _Kind.board, k, 110);
+  await place(mid, _Kind.pole, lite ? 24 : 50, 60);
   return root;
 }
 
