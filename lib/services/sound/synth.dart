@@ -19,6 +19,8 @@ enum Sfx {
   fail,
   click, // menu button tap
   select, // pick an item (city on the map, vehicle...)
+  intro, // opening jingle: an engine revving, then a rising fanfare
+  whoosh, // a page sliding in
 }
 
 const sampleRate = 22050;
@@ -26,8 +28,7 @@ const sampleRate = 22050;
 enum _Wave { sine, triangle, square, saw }
 
 class _Tone {
-  const _Tone(this.at, this.dur, this.f0, {double? f1, this.wave = _Wave.sine, this.vol = 0.5, this.decay = false})
-      : f1 = f1 ?? f0;
+  const _Tone(this.at, this.dur, this.f0, {double? f1, this.wave = _Wave.sine, this.vol = 0.5, this.decay = false}) : f1 = f1 ?? f0;
   final double at, dur, f0, f1, vol;
   final _Wave wave;
 
@@ -56,23 +57,10 @@ List<Object> _recipe(Sfx s) => switch (s) {
     _Tone(0.14, 0.09, 1046, wave: _Wave.triangle, vol: 0.45),
     _Tone(0.28, 0.16, 1318, wave: _Wave.triangle, vol: 0.45),
   ],
-  Sfx.faultMinor => const [
-    _Tone(0, 0.13, 740, wave: _Wave.triangle, vol: 0.45),
-    _Tone(0.14, 0.2, 554, wave: _Wave.triangle, vol: 0.45),
-  ],
-  Sfx.faultSerious => const [
-    _Tone(0, 0.18, 233, wave: _Wave.square, vol: 0.22),
-    _Tone(0.22, 0.3, 196, wave: _Wave.square, vol: 0.22),
-  ],
-  Sfx.eliminated => const [
-    _Tone(0, 0.9, 180, f1: 80, wave: _Wave.saw, vol: 0.28),
-    _Tone(0, 0.9, 120, f1: 60, wave: _Wave.square, vol: 0.14),
-  ],
-  Sfx.crash => const [
-    _Noise(0, 0.7, vol: 0.9, smooth: 0.55),
-    _Tone(0, 0.35, 90, f1: 38, vol: 0.8, decay: true),
-    _Noise(0.05, 0.4, vol: 0.35, smooth: 0.05),
-  ],
+  Sfx.faultMinor => const [_Tone(0, 0.13, 740, wave: _Wave.triangle, vol: 0.45), _Tone(0.14, 0.2, 554, wave: _Wave.triangle, vol: 0.45)],
+  Sfx.faultSerious => const [_Tone(0, 0.18, 233, wave: _Wave.square, vol: 0.22), _Tone(0.22, 0.3, 196, wave: _Wave.square, vol: 0.22)],
+  Sfx.eliminated => const [_Tone(0, 0.9, 180, f1: 80, wave: _Wave.saw, vol: 0.28), _Tone(0, 0.9, 120, f1: 60, wave: _Wave.square, vol: 0.14)],
+  Sfx.crash => const [_Noise(0, 0.7, vol: 0.9, smooth: 0.55), _Tone(0, 0.35, 90, f1: 38, vol: 0.8, decay: true), _Noise(0.05, 0.4, vol: 0.35, smooth: 0.05)],
   Sfx.bump => const [_Noise(0, 0.16, vol: 0.6, smooth: 0.6), _Tone(0, 0.14, 80, f1: 45, vol: 0.6, decay: true)],
   Sfx.info => const [_Tone(0, 0.35, 988, vol: 0.35, decay: true), _Tone(0, 0.35, 1976, vol: 0.08, decay: true)],
   Sfx.success => const [
@@ -92,10 +80,19 @@ List<Object> _recipe(Sfx s) => switch (s) {
     _Tone(0.22, 0.22, 330, wave: _Wave.triangle, vol: 0.4),
     _Tone(0.44, 0.55, 262, f1: 247, wave: _Wave.triangle, vol: 0.4, decay: true),
   ],
-  Sfx.click => const [
-    _Tone(0, 0.06, 880, f1: 1320, wave: _Wave.triangle, vol: 0.32, decay: true),
-    _Tone(0, 0.05, 1760, vol: 0.08, decay: true),
+  Sfx.click => const [_Tone(0, 0.06, 880, f1: 1320, wave: _Wave.triangle, vol: 0.32, decay: true), _Tone(0, 0.05, 1760, vol: 0.08, decay: true)],
+  Sfx.intro => const [
+    _Tone(0, 0.55, 70, f1: 210, wave: _Wave.saw, vol: 0.22),
+    _Tone(0, 0.55, 35, f1: 105, wave: _Wave.square, vol: 0.12),
+    _Noise(0, 0.5, vol: 0.28, smooth: 0.6),
+    _Tone(0.45, 0.1, 392, wave: _Wave.triangle, vol: 0.38),
+    _Tone(0.55, 0.1, 523, wave: _Wave.triangle, vol: 0.38),
+    _Tone(0.65, 0.1, 659, wave: _Wave.triangle, vol: 0.38),
+    _Tone(0.75, 0.7, 784, wave: _Wave.triangle, vol: 0.42, decay: true),
+    _Tone(0.75, 0.7, 1046, vol: 0.18, decay: true),
+    _Tone(0.75, 0.7, 523, vol: 0.18, decay: true),
   ],
+  Sfx.whoosh => const [_Noise(0, 0.2, vol: 0.5, smooth: 0.35), _Tone(0, 0.18, 260, f1: 760, vol: 0.14, decay: true)],
   Sfx.select => const [
     _Tone(0, 0.07, 660, wave: _Wave.triangle, vol: 0.32),
     _Tone(0.07, 0.16, 990, wave: _Wave.triangle, vol: 0.34, decay: true),

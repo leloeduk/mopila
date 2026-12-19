@@ -61,6 +61,7 @@ class _SoundSheet extends StatelessWidget {
                     onChanged: (v) {
                       app.setSound(on: v);
                       if (!v) Sound.instance.stopEngine();
+                      Sound.instance.refreshMusic();
                     },
                   ),
                   Padding(
@@ -71,7 +72,12 @@ class _SoundSheet extends StatelessWidget {
                         Expanded(
                           child: Slider(
                             value: s.volume,
-                            onChanged: s.on ? (v) => app.setSound(volume: v) : null,
+                            onChanged: s.on
+                                ? (v) {
+                                    app.setSound(volume: v);
+                                    Sound.instance.refreshMusic();
+                                  }
+                                : null,
                             onChangeEnd: (_) => Sound.instance.preview(Sfx.info),
                           ),
                         ),
@@ -80,6 +86,17 @@ class _SoundSheet extends StatelessWidget {
                     ),
                   ),
                   const Divider(color: Colors.white12),
+                  option(
+                    Icons.music_note_rounded,
+                    app.tr('Musique', 'Music'),
+                    app.tr('Musiques des menus et de la conduite', 'Menu and driving music'),
+                    s.music,
+                    (v) {
+                      app.setSound(music: v);
+                      Sound.instance.refreshMusic();
+                    },
+                    () => Sound.instance.clip(SoundClip.rewardPoints),
+                  ),
                   option(
                     Icons.directions_car,
                     app.tr('Moteur', 'Engine'),

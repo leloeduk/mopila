@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../services/music/music.dart';
+import '../services/sound/sound.dart';
 import 'common.dart';
 
 MusicPlayer get _m => MusicPlayer.instance;
@@ -79,6 +80,8 @@ class _MusicPanelState extends State<MusicPanel> {
       return ListView(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
         children: [
+          const _GameMusic(),
+          const SizedBox(height: 12),
           _NowPlaying(),
           const SizedBox(height: 12),
           Wrap(
@@ -126,6 +129,37 @@ class _MusicPanelState extends State<MusicPanel> {
           else
             for (final s in q) _SongRow(s),
         ],
+      );
+    },
+  );
+}
+
+/// The game's own music (the Mopila pack): on or off. The player's songs
+/// below replace it while they play.
+class _GameMusic extends StatelessWidget {
+  const _GameMusic();
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: app,
+    builder: (context, _) {
+      final s = app.sound;
+      final on = s.on && s.music;
+      return Container(
+        decoration: BoxDecoration(color: const Color(0xFF131A2B), borderRadius: BorderRadius.circular(16), border: Border.all(color: Colors.white12)),
+        child: SwitchListTile(
+          secondary: Icon(on ? Icons.music_note_rounded : Icons.music_off_rounded, color: on ? const Color(0xFFFBDE4A) : Colors.white54),
+          title: Text(app.tr('Musique Mopila', 'Mopila music'), style: const TextStyle(fontWeight: FontWeight.w800)),
+          subtitle: Text(
+            app.tr('La musique du jeu. Tes chansons ci-dessous la remplacent.', 'The game\'s music. Your songs below replace it.'),
+            style: const TextStyle(fontSize: 12.5),
+          ),
+          value: on,
+          onChanged: (v) {
+            app.setSound(music: v, on: v ? true : null);
+            Sound.instance.refreshMusic();
+          },
+        ),
       );
     },
   );

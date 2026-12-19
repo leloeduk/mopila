@@ -1,0 +1,47 @@
+{
+  "app": "Mopila",
+  "description": "Pack audio du jeu d'apprentissage de la conduite et du code de la route au Congo, pour Pointe-Noire et Brazzaville.",
+  "slogan": "Mopila — Mayele na nzila, kimia na bomoi !",
+  "audioRoot": "assets/audio",
+  "defaults": {
+    "musicVolume": 0.55,
+    "sfxVolume": 0.85,
+    "voiceVolume": 1.0,
+    "musicCrossfadeMs": 800,
+    "audioFormat": "WAV PCM mono 44100 Hz pour les effets, MP3 pour les musiques",
+    "doNotPlayMusicAndVictoryTogether": true
+  },
+  "music": {
+    "main_menu": { "file": "music/main_menu.mp3", "loop": true, "volume": 0.55, "event": "screen.main_menu.enter" },
+    "navigation": { "file": "music/navigation.mp3", "loop": true, "volume": 0.45, "event": "screen.navigation.enter" },
+    "driving_gameplay": { "file": "music/driving_gameplay.mp3", "loop": true, "volume": 0.52, "event": "gameplay.driving.start" },
+    "mission_selection": { "file": "music/mission_selection.mp3", "loop": true, "volume": 0.50, "event": "screen.mission_selection.enter" },
+    "mopila_theme": { "file": "music/mopila.mp3", "loop": false, "volume": 0.60, "durationSeconds": 120, "events": ["auth.success", "screen.home.enter", "screen.about_mopila.enter", "screen.campaign_intro.enter", "gameplay.driving.special_theme"] },
+    "victory": { "file": "music/victory.mp3", "loop": false, "volume": 0.70, "event": "mission.victory" }
+  },
+  "ui": {
+    "button_click": { "file": "ui/button_click.wav", "loop": false, "volume": 0.80, "event": "ui.button.click" },
+    "countdown": { "file": "ui/countdown.wav", "loop": false, "volume": 0.90, "event": "gameplay.countdown.start", "behavior": "play_once_before_start; audio contains ticks 30 through 0; start driving at the final 0 cue" },
+    "level_up": { "file": "ui/level_up.wav", "loop": false, "volume": 0.90, "event": "player.level_up" },
+    "mission_complete": { "file": "ui/mission_complete.wav", "loop": false, "volume": 1.00, "event": "mission.completed" },
+    "correct_answer": { "file": "ui/correct_answer.wav", "loop": false, "volume": 0.95, "event": "quiz.answer.correct" },
+    "wrong_answer": { "file": "ui/wrong_answer.wav", "loop": false, "volume": 0.85, "event": "quiz.answer.wrong" },
+    "refusal": { "file": "ui/refusal.wav", "loop": false, "volume": 0.80, "event": "ui.action.refused" }
+  },
+  "driving": {
+    "engine_start": { "file": "driving/engine_start.wav", "loop": false, "volume": 0.75, "event": "vehicle.engine.start" },
+    "checkpoint": { "file": "driving/checkpoint.wav", "loop": false, "volume": 0.90, "event": "vehicle.checkpoint.reached" },
+    "collision": { "file": "driving/collision.wav", "loop": false, "volume": 0.90, "event": "vehicle.collision" }
+  },
+  "roadSafety": {
+    "traffic_red": { "file": "road_safety/traffic_red.wav", "loop": false, "volume": 0.90, "event": "traffic.light.red" },
+    "traffic_green": { "file": "road_safety/traffic_green.wav", "loop": false, "volume": 0.85, "event": "traffic.light.green" },
+    "speed_warning": { "file": "road_safety/speed_warning.wav", "loop": false, "volume": 0.85, "event": "safety.speed.warning" },
+    "seatbelt_alert": { "file": "road_safety/seatbelt_alert.wav", "loop": false, "volume": 0.85, "event": "safety.seatbelt.missing" },
+    "pedestrian_warning": { "file": "road_safety/pedestrian_warning.wav", "loop": false, "volume": 0.90, "event": "safety.pedestrian.warning" },
+    "traffic_sign": { "file": "road_safety/traffic_sign.wav", "loop": false, "volume": 0.80, "event": "safety.traffic_sign.detected" },
+    "police_siren": { "file": "road_safety/police_siren.wav", "loop": false, "volume": 0.65, "event": "safety.police_alert" },
+    "police_pursuit": { "file": "road_safety/police_pursuit.wav", "loop": true, "volume": 0.70, "event": "safety.police_pursuit.start", "stopEvent": "safety.police_pursuit.end" },
+    "reward_points": { "file": "road_safety/reward_points.wav", "loop": false, "volume": 0.90, "event": "player.reward_points" }
+  }
+}
