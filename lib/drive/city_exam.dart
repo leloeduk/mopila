@@ -378,6 +378,7 @@ class CityCourse extends Course {
       agences: leg == null
           ? AgenceService.instance.forCity(mission.cityOrDefault.id)
           : const [],
+      leg: leg,
     );
     await world.build();
     lap('ville');

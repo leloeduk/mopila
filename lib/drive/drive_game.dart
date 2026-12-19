@@ -711,11 +711,6 @@ class DriveGame extends ChangeNotifier {
   void _applySky() {
     final k = _skyNow;
     nightLevel = k.lamps;
-    final lamp = GlbModels.lampGlow;
-    if (lamp != null) {
-      final e = 0.3 + k.lamps * 9;
-      lamp.emissiveFactor = vm.Vector4(e, e * 0.85, e * 0.6, 1);
-    }
     final elev = k.elev * vm.degrees2Radians;
     const az = 2.2;
     vm.Vector3 dirAt(double e) => vm.Vector3(

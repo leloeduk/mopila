@@ -5,23 +5,18 @@ import 'package:vector_math/vector_math.dart' as vm;
 import '../game/builders.dart';
 import 'gpu_queue.dart';
 
-/// Realistic models generated with Hyper3D Rodin (Higgsfield) for Pointe-Noire:
-/// the blue-and-white taxi, the "foula-foula" minibus and the CFCO station.
+/// Realistic models generated with Hyper3D Rodin (Higgsfield) for
+/// Pointe-Noire: the blue-and-white taxi and the "foula-foula" minibus.
 ///
 /// They are optional: put the files in `assets/models/` (see
 /// assets/ASSET_LICENSES.md). If one is missing, the game keeps its own
 /// primitive model, so nothing breaks.
+///
+/// Les immeubles, tours, palmiers, lampadaires, la gare et le train
+/// procéduraux ont été retirés : ils doublonnaient les GLB réels de la
+/// maquette `town` (assets/town, chargés par TownMap).
 class GlbModels {
-  static Node? taxi, foula, gare;
-
-  /// City props made in Blender by tool/blender/make_props.py (metres, foot
-  /// at the origin): coconut palm, double-armed street lamp (arms along local
-  /// X) and the black obelisk of the CFCO station roundabout.
-  static Node? palm, lamp, obelisk;
-  static List<MeshPrimitive> palmParts = const [], lampParts = const [];
-
-  /// The street lamps' glowing head (dimmed by day, bright at night).
-  static PhysicallyBasedMaterial? lampGlow;
+  static Node? taxi, foula;
 
   /// The driving-school saloon (tool/blender/make_school_car.py): body only.
   static Node? schoolCar;
@@ -29,7 +24,7 @@ class GlbModels {
   /// Traffic made in Blender by tool/blender/make_city_models.py (metres,
   /// nose along +Z, wheels on y = 0): intercity coach, container truck,
   /// moto-taxi with its rider, bicycle with its rider.
-  static Node? bus, truck, moto, bike, train;
+  static Node? bus, truck, moto, bike;
 
   /// The bicycle without its Blender rider (a still figure): a cyclist who
   /// pedals ([PeopleKit.cyclist]) sits on it instead.
@@ -65,9 +60,6 @@ class GlbModels {
     return null;
   }
 
-  /// Landmark buildings of the city centre, from the same script, put on
-  /// the footprints of the tall OSM buildings (see [LandmarkFit]).
-  static final Map<LandmarkFit, Node> landmarks = {};
   static Future<void>? _loading;
 
   /// Loads the models once; later calls wait for the same load.
@@ -77,64 +69,34 @@ class GlbModels {
     // Asked all at once (on the web the downloads overlap); on phones the
     // texture uploads still run one by one (GpuQueue).
     final m = 'assets/models/';
-    final fits = LandmarkFit.all;
     final got = await Future.wait([
       for (final n in [
-        'taxi_berline_pointe_noire', 'foula_foula_pointe_noire', 'gare_cfco', 'palmier', 'lampadaire', //
-        'obelisque', 'bus_ligne', 'camion_conteneur', 'moto_taxi', 'velo', 'train_cfco', 'voiture_auto_ecole',
+        'taxi_berline_pointe_noire', 'foula_foula_pointe_noire', //
+        'bus_ligne', 'camion_conteneur', 'moto_taxi', 'velo', 'voiture_auto_ecole',
         'bus_nzoko', 'bus_ocean',
         'peage', 'peage_ngamandzambala', 'peage_yie', 'tour_nabemba', 'pont_corniche',
         'gare_nzoko', 'gare_ocean', 'peage_ville',
-        for (final f in fits) f.file,
       ])
         _try('$m$n.glb'),
     ]);
     taxi = got[0];
     foula = got[1];
-    gare = got[2];
-    palm = got[3];
-    lamp = got[4];
-    obelisk = got[5];
-    bus = got[6];
-    truck = got[7];
-    moto = got[8];
-    bike = got[9];
+    bus = got[2];
+    truck = got[3];
+    moto = got[4];
+    bike = got[5];
     if (bike != null) bikeFrame = without(bike!, const {'peau', 'chemise_jaune', 'pantalon'});
-    train = got[10];
-    schoolCar = got[11];
-    nzokoBus = got[12];
-    oceanBus = got[13];
-    peageLifoula = got[14];
-    peageNgamandzambala = got[15];
-    peageYie = got[16];
-    tourNabemba = got[17];
-    pontCorniche = got[18];
-    gareNzoko = got[19];
-    gareOcean = got[20];
-    peageVille = got[21];
-    for (var i = 0; i < fits.length; i++) {
-      final n = got[22 + i];
-      if (n != null) landmarks[fits[i]] = n;
-    }
-    if (palm != null) {
-      palmParts = primitivesOf(palm!);
-      // Fronds are cut out of their texture (alpha test, both faces modelled).
-      for (final p in palmParts) {
-        final mat = p.material;
-        if (mat is PhysicallyBasedMaterial && mat.baseColorTexture != null) {
-          mat
-            ..alphaMode = AlphaMode.mask
-            ..alphaCutoff = 0.5;
-        }
-      }
-    }
-    if (lamp != null) {
-      lampParts = primitivesOf(lamp!);
-      for (final p in lampParts) {
-        final mat = p.material;
-        if (mat is PhysicallyBasedMaterial && mat.emissiveFactor.xyz.length > 0.01) lampGlow = mat;
-      }
-    }
+    schoolCar = got[6];
+    nzokoBus = got[7];
+    oceanBus = got[8];
+    peageLifoula = got[9];
+    peageNgamandzambala = got[10];
+    peageYie = got[11];
+    tourNabemba = got[12];
+    pontCorniche = got[13];
+    gareNzoko = got[14];
+    gareOcean = got[15];
+    peageVille = got[16];
   }
 
   /// A copy of [n] without the primitives whose material is named in
@@ -157,28 +119,6 @@ class GlbModels {
     walk(copy);
     return copy;
   }
-
-  /// Every mesh primitive under [n]. The Blender props are exported with
-  /// their transforms applied, so the primitives sit in model space and can
-  /// feed an [InstancedMesh] directly.
-  static List<MeshPrimitive> primitivesOf(Node n) {
-    final out = <MeshPrimitive>[];
-    void walk(Node x) {
-      final m = x.mesh;
-      if (m != null) out.addAll(m.primitives);
-      for (final c in x.children) {
-        walk(c);
-      }
-    }
-
-    walk(n);
-    return out;
-  }
-
-  /// One instanced batch per primitive of a prop.
-  static List<InstancedMesh> batches(List<MeshPrimitive> parts) => [
-    for (final p in parts) InstancedMesh(geometry: p.geometry, material: p.material, cullInstances: true),
-  ];
 
   /// The glTF importer bakes models into the engine's own axes by negating
   /// Z, so a model whose front faces glTF +Z faces -Z once loaded. Wrap it in
@@ -248,53 +188,4 @@ class GlbVehicle extends Vehicle {
       ..add(indicator(f.halfWidth, f.lightHeight - 0.05, z - 0.05))
       ..add(indicator(-f.halfWidth, f.lightHeight - 0.05, z - 0.05));
   }
-}
-
-/// A landmark building model and its size in metres: [width] along its
-/// local X, [depth] along Z (front toward +Z), [body] the height of the main
-/// block (antennas excluded), used to follow the OSM height.
-class LandmarkFit {
-  const LandmarkFit(this.file, this.width, this.depth, this.body, {required this.minH, required this.maxH, this.wide = false});
-  final String file;
-  final double width, depth, body;
-
-  /// OSM heights (m) this model may stand for.
-  final double minH, maxH;
-
-  /// Needs a long footprint (at least 1.5 times wider than deep).
-  final bool wide;
-
-  /// White curved offices with a central tower (photo: downtown offices).
-  static const courbe = LandmarkFit('immeuble_courbe', 63.6, 32.5, 18.6, minH: 9, maxH: 22, wide: true);
-
-  /// Cream 16-storey housing tower with a decorated brown strip.
-  static const mayombe = LandmarkFit('tour_mayombe', 35.4, 15.9, 54.1, minH: 26, maxH: 90, wide: true);
-
-  /// Blue glass offices between two white towers.
-  static const bleue = LandmarkFit('tour_verre_bleue', 34.4, 17.5, 34, minH: 16, maxH: 60, wide: true);
-
-  /// Green glass offices.
-  static const vert = LandmarkFit('immeuble_verre_vert', 22.9, 23.5, 23, minH: 12, maxH: 32);
-
-  /// Big seafront hotel: white rounded balconies on two wings, grey tower
-  /// with black diamonds between them.
-  static const hotel = LandmarkFit('hotel_balcons', 56.6, 21.3, 30.2, minH: 15, maxH: 45, wide: true);
-
-  /// Turquoise curtain-wall offices with a white crown and a glass lantern.
-  static const turquoise = LandmarkFit('immeuble_turquoise', 34.8, 23.6, 19, minH: 10, maxH: 28);
-
-  /// White town hall: arcades, balconies with railings, blue trims, flag.
-  static const mairie = LandmarkFit('mairie', 46.5, 17.5, 12.7, minH: 7, maxH: 16, wide: true);
-
-  static const all = [courbe, mayombe, bleue, vert, hotel, turquoise, mairie];
-}
-
-/// The generated CFCO station: raw model 1.864 wide, 1.352 deep, 1.525 high
-/// (min y -0.791), front facing +Z. Scaled to about 37 m wide with a 30 m
-/// clock tower, set back from the end of the Boulevard Charles de Gaulle.
-class GareFit {
-  static const scale = 20.0;
-  static const lift = 0.791 * scale;
-  static const yaw = 0.0; // extra turn (radians) if the front faces the wrong way
-  static const setBack = 40.0; // metres west of the boulevard's end
 }

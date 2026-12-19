@@ -23,14 +23,8 @@ sont donnés par courtoisie.
 |---|---|---|---|
 | `lifebuoy.glb` | bouées sur poteaux le long du front de mer (villes côtières : Pointe-Noire) | Poly Haven — *Lifebuoy*, par Hank Kaamura (converti du .blend 4K, textures 512 px) | CC0 |
 | `lelo.glb` | personnage | voir `MODEL_LICENSE.txt` | CC0 |
-| `palmier.glb` | cocotiers des rues (instanciés à la place des palmiers en boules) | modélisé par Mopila dans Blender (`tool/blender/make_props.py`), palmes découpées dans une texture générée | création originale du projet |
-| `lampadaire.glb` | lampadaires à double crosse le long des grands axes | modélisé par Mopila dans Blender (`tool/blender/make_props.py`) | création originale du projet |
-| `obelisque.glb` | obélisque noir et son bassin, rond-point de la gare CFCO (Pointe-Noire) | modélisé par Mopila dans Blender (`tool/blender/make_props.py`), d'après photos | création originale du projet |
-
-| `immeuble_courbe.glb`, `tour_mayombe.glb`, `tour_verre_bleue.glb`, `immeuble_verre_vert.glb` | grands immeubles du centre-ville, posés sur les emprises OSM des bâtiments hauts | modélisés par Mopila dans Blender (`tool/blender/make_city_models.py`), d'après photos, sans logo ni marque | création originale du projet |
 | `bus_ligne.glb`, `camion_conteneur.glb`, `moto_taxi.glb`, `velo.glb` | autocars, camions porte-conteneurs, motos et vélos du trafic | modélisés par Mopila dans Blender (`tool/blender/make_city_models.py`), sans logo ni marque | création originale du projet |
 | `voiture_auto_ecole.glb` | voiture d'auto-école du joueur (caisse ; roues, feux et panneau ajoutés par le jeu) | modélisée par Mopila dans Blender (`tool/blender/make_school_car.py`), sans logo ni marque | création originale du projet |
-| `hotel_balcons.glb`, `immeuble_turquoise.glb`, `mairie.glb`, `train_cfco.glb` | grand hôtel à balcons, bureaux en verre turquoise, hôtel de ville, train CFCO derrière la gare | modélisés par Mopila dans Blender (`tool/blender/make_monuments.py`), d'après photos, sans logo ni marque | création originale du projet |
 
 `assets/textures/bordure_rouge_blanc.png` (bordures rouge et blanc des îlots de ronds-points) est générée
 par le même script : création originale du projet.
@@ -69,4 +63,3 @@ Chargés par `lib/drive/glb_models.dart` ; facultatifs (sans eux, le jeu garde s
 |---|---|
 | `assets/models/taxi_berline_pointe_noire.glb` | Taxi berline bleu ciel et blanc de Pointe-Noire (~20 000 triangles, PBR) |
 | `assets/models/foula_foula_pointe_noire.glb` | Minibus « foula-foula » bleu à bande jaune (~20 000 triangles, PBR) |
-| `assets/models/gare_cfco.glb` | Gare CFCO de Pointe-Noire, interprétation (~20 000 triangles, PBR) |

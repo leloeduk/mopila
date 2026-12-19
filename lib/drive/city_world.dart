@@ -14,6 +14,9 @@ import 'labels.dart';
 import 'ground.dart';
 import 'mesh_acc.dart';
 import 'gpu_queue.dart';
+import 'town_map.dart';
+import '../world/road_scenery.dart';
+import '../world/road_trip.dart';
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
 
 PhysicallyBasedMaterial pbr(
@@ -314,10 +317,14 @@ class Junction {
 
 /// Builds the static city scene and owns its traffic lights.
 class CityWorld {
-  CityWorld(this.map, this.m, this.signs, {this.agences = const []});
+  CityWorld(this.map, this.m, this.signs, {this.agences = const [], this.leg});
 
   /// Stations placed by an administrator on this city ([AgenceService]).
   final List<AgencePlace> agences;
+
+  /// Leg of a national road being driven, or null in town. Its real RN1
+  /// landscapes are added beside the generated road by [RoadScenery].
+  final TripLeg? leg;
   final CityMap map;
   final DriveMaterials m;
   final SignTextures signs;
@@ -347,6 +354,12 @@ class CityWorld {
   final Map<int, List<Poi>> _poisOf = {};
   final labels = LabelTextures();
   bool _disposed = false;
+
+  /// Bâti réel et quartiers de la maquette `town` pour Pointe-Noire.
+  TownMap? _town;
+
+  /// Décors réels de la RN1 et du Mayombe le long d'un trajet routier.
+  RoadScenery? _scenery;
 
   static int _key(int ix, int iz) => (ix + 5000) * 10000 + (iz + 5000);
   int _keyAt(vm.Vector2 p) =>
@@ -491,8 +504,10 @@ class CityWorld {
     _ground();
     _index();
     _junctions();
-    _findGare();
-    _gare();
+    _town = await TownMap.load(map, lite: lite);
+    if (_town != null) root.add(_town!.root);
+    _scenery = leg == null ? null : await RoadScenery.load(map, leg!, lite: lite);
+    if (_scenery != null) root.add(_scenery!.root);
     _monuments();
     _peage();
     _roundabouts();
@@ -504,9 +519,8 @@ class CityWorld {
   // ------------------------------------------------- roundabout islands
 
   /// Raised islands in the middle of the roundabouts, as in Pointe-Noire:
-  /// red-and-white curb, grass on top, and the black obelisk on the one in
-  /// front of the CFCO station. Each island is the largest circle that fits
-  /// inside the ring road.
+  /// red-and-white curb and grass on top. Each island is the largest circle
+  /// that fits inside the ring road.
   void _roundabouts() {
     final ring = [
       for (final e in map.edges)
@@ -589,15 +603,6 @@ class CityWorld {
           ),
         )..position = vm.Vector3(0, h + 0.02, 0),
       );
-    final obelisk = GlbModels.obelisk, gare = _gareAt;
-    if (obelisk != null && gare != null && (c - gare).length < 120) {
-      // The model's basin is 4.6 m wide in radius; shrink it on a small island.
-      island.add(
-        obelisk.clone()
-          ..position = vm.Vector3(0, h + 0.04, 0)
-          ..scale = vm.Vector3.all(math.min(1.0, (r - 0.4) / 4.6)),
-      );
-    }
     root.add(island);
   }
 
@@ -839,144 +844,6 @@ class CityWorld {
     return node;
   }
 
-  // -------------------------------------------------------- street lamps
-
-  /// Double-armed lamps along the main avenues of tile [k] (rank 3 and up),
-  /// every 34 m, alternating sides on two-way roads, clear of junctions and
-  /// buildings. Their arms reach over the road and the pavement.
-  void _lampsOf(int k, Node into) {
-    if (GlbModels.lampParts.isEmpty) return;
-    final batches = GlbModels.batches(GlbModels.lampParts);
-    var count = 0;
-    for (final e in _edgesOf[k] ?? const <Edge>[]) {
-      if (e.rank < 3 || e.sand || e.roundabout || e.length < 30) continue;
-      final ra = stopLineDistance(e.a) + 6, rb = stopLineDistance(e.b) + 6;
-      var side = 1.0;
-      for (var s = ra; s < e.length - rb; s += 34) {
-        final dir = e.dirAt(s);
-        final right = vm.Vector2(dir.y, -dir.x);
-        final at = e.at(s) + right * ((e.width / 2 + 1.3) * side);
-        if (!e.oneWay) side = -side;
-        if (_inBuilding(at, 0.6) || onRoad(at, margin: 0.2)) continue;
-        addProp(at, 0.22);
-        final t = vm.Matrix4.compose(
-          vm.Vector3(at.x, Ground.atV(at), at.y),
-          facing(dir),
-          vm.Vector3.all(1),
-        );
-        for (final b in batches) {
-          b.addInstance(t);
-        }
-        count++;
-      }
-    }
-    if (count == 0) return;
-    for (final b in batches) {
-      into.add(
-        Node(name: 'lampadaires')..addComponent(InstancedMeshComponent(b)),
-      );
-    }
-  }
-
-  // ---------------------------------------------------- landmark buildings
-
-  /// The Blender building standing on [b]'s footprint, or null for an
-  /// ordinary extruded block. Tall buildings get one (towers from 16 m,
-  /// offices from 9 m when large and on a main road). The model is fitted
-  /// to the footprint's oriented box, faces the nearest road and follows the
-  /// OSM height. The pick hashes the footprint, so it never changes.
-  /// Landmarks already put up (model, footprint centre).
-  final List<(LandmarkFit, vm.Vector2)> _placed = [];
-
-  Node? _landmark(Building b) {
-    final models = GlbModels.landmarks;
-    if (models.isEmpty || b.height < 9 || b.ring.length < 4) return null;
-    // Oriented box along the longest wall.
-    final ring = b.ring;
-    var ax = vm.Vector2(1, 0), longest = 0.0;
-    for (var i = 0; i < ring.length; i++) {
-      final d = ring[(i + 1) % ring.length] - ring[i];
-      if (d.length > longest) {
-        longest = d.length;
-        ax = d.normalized();
-      }
-    }
-    final ay = vm.Vector2(-ax.y, ax.x);
-    var u0 = double.infinity,
-        u1 = -double.infinity,
-        v0 = double.infinity,
-        v1 = -double.infinity;
-    for (final p in ring) {
-      final u = p.dot(ax), v = p.dot(ay);
-      u0 = math.min(u0, u);
-      u1 = math.max(u1, u);
-      v0 = math.min(v0, v);
-      v1 = math.max(v1, v);
-    }
-    final lu = u1 - u0, lv = v1 - v0;
-    final area = lu * lv;
-    if (area < 220 || math.min(lu, lv) < 9) return null;
-    final c = ax * ((u0 + u1) / 2) + ay * ((v0 + v1) / 2);
-    final road = map.nearestEdge(c, drivableOnly: true, radius: 70);
-    if (road == null) return null;
-    final h = b.height;
-    final mainRoad = road.edge.rank >= 3 && road.dist < 45;
-    if (h < 16 && !(area > 650 && mainRoad)) return null;
-    // Front axis: the box axis pointing most toward the road.
-    final toRoad = road.edge.at(road.s) - c;
-    final alongV = toRoad.dot(ay).abs() >= toRoad.dot(ax).abs();
-    final front = alongV ? ay * toRoad.dot(ay).sign : ax * toRoad.dot(ax).sign;
-    final width = alongV ? lu : lv, depth = alongV ? lv : lu;
-    final ratio = width / depth;
-    final fits = [
-      for (final f in models.keys)
-        if (h >= f.minH &&
-            h <= f.maxH &&
-            (!f.wide || ratio >= 1.35) &&
-            (f.wide || ratio < 1.8))
-          f,
-    ];
-    if (fits.isEmpty) return null;
-    final hash =
-        ((c.x * 7.13).round() * 73856093) ^ ((c.y * 3.71).round() * 19349663);
-    var f = fits[hash.abs() % fits.length];
-    // Pointe-Noire has one of each, not a forest of copies: the same model
-    // at most once every 1.5 km, and never two landmarks side by side. A
-    // footprint that already got one (its tile was rebuilt) keeps it.
-    final again = _placed.where((p) => (p.$2 - c).length < 1).firstOrNull;
-    if (again != null) {
-      f = again.$1;
-    } else {
-      final free = [
-        for (var i = 0; i < fits.length; i++)
-          if (!_placed.any(
-            (p) =>
-                (p.$2 - c).length < 160 ||
-                (identical(p.$1, fits[(hash.abs() + i) % fits.length]) &&
-                    (p.$2 - c).length < 1500),
-          ))
-            fits[(hash.abs() + i) % fits.length],
-      ];
-      if (free.isEmpty) return null;
-      f = free.first;
-      _placed.add((f, c));
-    }
-    final sy = (h / f.body).clamp(0.6, 1.35);
-    return Node(name: f.file)
-      ..position = vm.Vector3(c.x, 0, c.y)
-      ..rotation = facing(front.length2 > 0 ? front : vm.Vector2(0, 1))
-      ..add(
-        GlbModels.front(
-          models[f]!.clone()
-            ..scale = vm.Vector3(
-              width * 0.97 / f.width,
-              sy,
-              depth * 0.97 / f.depth,
-            ),
-        ),
-      );
-  }
-
   /// Whether [p] (grown by [margin] m) falls in a building's bounding box.
   bool _inBuilding(vm.Vector2 p, double margin) {
     for (final b in map.buildingsNear(p)) {
@@ -988,101 +855,6 @@ class CityWorld {
       }
     }
     return false;
-  }
-
-  // ------------------------------------------------------- CFCO station
-
-  /// Where the generated CFCO station stands (Pointe-Noire only, when
-  /// assets/models/gare_cfco.glb is there): just past the west end of the
-  /// Boulevard du Général Charles de Gaulle, its front toward the boulevard.
-  vm.Vector2? _gareAt, _gareDir;
-  static const _gareClear = 32.0; // plain blocks hidden around it (m)
-
-  void _findGare() {
-    if (GlbModels.gare == null || !map.name.contains('Pointe-Noire')) return;
-    vm.Vector2? west, next;
-    for (final e in map.edges) {
-      if (!(e.name ?? '').contains('Charles de Gaulle')) continue;
-      final p = e.pts;
-      for (var i = 0; i < p.length; i++) {
-        if (west == null || p[i].x < west.x) {
-          west = p[i];
-          next = p[i == 0 ? 1 : i - 1];
-        }
-      }
-    }
-    if (west == null || next == null) return;
-    final d = (next - west)..normalize();
-    _gareDir = d;
-    _gareAt = west - d * GareFit.setBack;
-  }
-
-  void _gare() {
-    final at = _gareAt, d = _gareDir, model = GlbModels.gare;
-    if (at == null || d == null || model == null) return;
-    _clear.add((at: at, r: _gareClear));
-    root.add(
-      Node(name: 'gare-cfco')
-        ..position = vm.Vector3(at.x, 0, at.y)
-        ..rotation =
-            facing(d) *
-            vm.Quaternion.axisAngle(vm.Vector3(0, 1, 0), GareFit.yaw)
-        ..add(
-          GlbModels.front(
-            model.clone()
-              ..scale = vm.Vector3.all(GareFit.scale)
-              ..position = vm.Vector3(0, GareFit.lift, 0),
-          ),
-        ),
-    );
-    _train(at);
-  }
-
-  /// A CFCO train (locomotive and three wagons) waiting on the tracks behind
-  /// the station: on the rail line nearest to [gare], along a stretch long
-  /// enough for the whole train.
-  void _train(vm.Vector2 gare) {
-    final model = GlbModels.train;
-    if (model == null) return;
-    const half = 28.5;
-    (vm.Vector2, vm.Vector2)? best;
-    var bestD = 260.0;
-    for (final r in map.rails) {
-      // Distance along the line of each point.
-      final acc = <double>[0];
-      for (var i = 1; i < r.length; i++) {
-        acc.add(acc.last + (r[i] - r[i - 1]).length);
-      }
-      final total = acc.last;
-      vm.Vector2 at(double s) {
-        for (var i = 1; i < r.length; i++) {
-          if (acc[i] >= s) {
-            final t = (s - acc[i - 1]) / math.max(1e-6, acc[i] - acc[i - 1]);
-            return r[i - 1] + (r[i] - r[i - 1]) * t;
-          }
-        }
-        return r.last;
-      }
-
-      for (var s = half; s <= total - half; s += 10) {
-        final c = at(s);
-        final d = (c - gare).length;
-        if (d >= bestD || d < 25) continue;
-        final a = at(s - half), b = at(s + half);
-        // Straight enough: the chord nearly as long as the train.
-        if ((b - a).length < half * 1.9) continue;
-        bestD = d;
-        best = (c, (b - a)..normalize());
-      }
-    }
-    if (best == null) return;
-    final (c, dir) = best;
-    root.add(
-      Node(name: 'train-cfco')
-        ..position = vm.Vector3(c.x, 0.15, c.y)
-        ..rotation = facing(dir)
-        ..add(GlbModels.front(model.clone())),
-    );
   }
 
   // ------------------------------------------------- monuments et agences
@@ -1305,6 +1077,8 @@ class CityWorld {
     for (final (ix, iz) in _missing(p, keepRadius)) {
       await _buildTile(ix, iz);
     }
+    await _town?.preload(p);
+    await _scenery?.preload(p);
   }
 
   /// Called every frame with the car position: builds the nearest missing
@@ -1322,6 +1096,8 @@ class CityWorld {
       _tiles.remove(_key(t.ix, t.iz));
       _unload(t);
     }
+    _town?.stream(p);
+    _scenery?.stream(p);
   }
 
   /// While driving ([smooth]) a tile is built in steps, one per frame, so
@@ -1358,20 +1134,16 @@ class CityWorld {
       await breathe();
       if (_disposed) return;
       _roadsOf(k, tile.node);
-      _lampsOf(k, tile.node);
       await breathe();
       if (_disposed) return;
-      final plain = <Building>[];
-      for (final b in bs) {
-        if (_underClear(b)) continue;
-        final lm = _landmark(b);
-        if (lm != null) {
-          tile.node.add(lm);
-        } else {
-          plain.add(b);
-        }
+      if (_town == null) {
+        _buildingsMesh([
+          for (final b in bs)
+            if (!_underClear(b)) b,
+        ], k, tile.node);
       }
-      _buildingsMesh(plain, k, tile.node);
+      // Avec la carte `town`, le bâti de Pointe-Noire est un GLB chargé par
+      // TownMap (les emprises OSM restent ci-dessus pour les collisions).
       await breathe();
       if (_disposed) return;
       _treesMesh(ts, tile.node);
@@ -1405,7 +1177,11 @@ class CityWorld {
   }
 
   /// Stops loading tiles (the drive is over).
-  void dispose() => _disposed = true;
+  void dispose() {
+    _disposed = true;
+    _town?.dispose();
+    _scenery?.dispose();
+  }
 
   /// Lifebuoy posts along the seafront, where a road runs by the sea
   /// (Pointe-Noire: Côte Sauvage, port). Model: "Lifebuoy" by Hank Kaamura,
@@ -2339,8 +2115,6 @@ class CityWorld {
       material: m.leafy,
       cullInstances: true,
     );
-    // The Blender coconut palm (9.4 m), when assets/models/palmier.glb loaded.
-    final palms = GlbModels.batches(GlbModels.palmParts);
     final rng = math.Random(trees.length * 7919 + (trees.first.x * 13).round());
     for (final t in trees) {
       final near = map.nearestEdge(t);
@@ -2356,19 +2130,7 @@ class CityWorld {
       addProp(t, 0.3);
       final s = 0.8 + rng.nextDouble() * 0.5;
       final gy = Ground.atV(t);
-      if (palms.isNotEmpty && rng.nextDouble() < 0.55) {
-        final t4 = vm.Matrix4.compose(
-          vm.Vector3(t.x, gy, t.y),
-          vm.Quaternion.axisAngle(
-            vm.Vector3(0, 1, 0),
-            rng.nextDouble() * 2 * math.pi,
-          ),
-          vm.Vector3.all(0.85 + rng.nextDouble() * 0.4),
-        );
-        for (final p in palms) {
-          p.addInstance(t4);
-        }
-      } else if (palms.isEmpty && rng.nextDouble() < 0.45) {
+      if (rng.nextDouble() < 0.45) {
         final h = 7 + rng.nextDouble() * 5;
         palmTrunks.addInstance(
           vm.Matrix4.compose(
@@ -2407,7 +2169,7 @@ class CityWorld {
         );
       }
     }
-    for (final im in [palmTrunks, palmCrowns, trunks, crowns, ...palms]) {
+    for (final im in [palmTrunks, palmCrowns, trunks, crowns]) {
       if (im.instanceCount == 0) continue;
       into.add(Node()..addComponent(InstancedMeshComponent(im)));
     }
