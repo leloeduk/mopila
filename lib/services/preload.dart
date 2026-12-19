@@ -7,6 +7,7 @@ import '../app_state.dart';
 import '../drive/city_exam.dart';
 import '../drive/glb_models.dart';
 import 'sound/sound.dart';
+import '../drive/gpu_queue.dart';
 
 /// Background loading: while the learner is on the menus, the sounds, the
 /// 3D engine's shaders, the 3D models and the chosen city's map are
@@ -25,7 +26,7 @@ class Preloader {
       // loaded off the UI thread, so the first tap already sounds.
       if (!kIsWeb) Sound.instance.unlock();
       try {
-        await Scene.initializeStaticResources();
+        await GpuQueue.run(Scene.initializeStaticResources);
       } catch (_) {}
       final c = app.city;
       if (c.hasMap) unawaited(loadCityMap(c).then<void>((_) {}, onError: (Object _) {}));

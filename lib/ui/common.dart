@@ -471,3 +471,15 @@ class Bullet extends StatelessWidget {
     ),
   );
 }
+
+/// The Mopila logo (the taxi), rounded like the app icon.
+class MopilaLogo extends StatelessWidget {
+  const MopilaLogo({super.key, this.size = 40});
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => ClipRRect(
+    borderRadius: BorderRadius.circular(size * 0.24),
+    child: Image.asset('assets/mopila.png', width: size, height: size, filterQuality: FilterQuality.medium),
+  );
+}

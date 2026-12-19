@@ -17,39 +17,12 @@ Future<void> startDrive(BuildContext context, Mission mission) =>
       ),
     );
 
+/// A leg of a national road, always at the wheel of a coach: on the RN1 the
+/// learner picks the company (its coach leaves the company's own yard).
 Future<void> startTrip(BuildContext context, Corridor c, int leg) async {
-  final vehicle = await showDialog<String>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: Text(app.tr('Choisis ton véhicule', 'Choose your vehicle')),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final (kind, label, icon) in [
-            ('car', app.tr('Voiture', 'Car'), Icons.directions_car),
-            ('bus', app.tr('Bus', 'Bus'), Icons.directions_bus),
-            ('moto', app.tr('Moto', 'Motorcycle'), Icons.two_wheeler),
-          ])
-            ListTile(
-              leading: Icon(icon),
-              title: Text(label),
-              onTap: () => Navigator.pop(context, kind),
-            ),
-        ],
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(app.tr('Annuler', 'Cancel')),
-        ),
-      ],
-    ),
-  );
-  if (vehicle == null || !context.mounted) return;
-
-  String? agency;
-  if (vehicle == 'bus' && c.id == 'rn1_cg') {
-    agency = await showDialog<String>(
+  String agency = 'generic';
+  if (c.id == 'rn1_cg') {
+    final picked = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(app.tr('Choisis ton agence', 'Choose your bus company')),
@@ -76,9 +49,8 @@ Future<void> startTrip(BuildContext context, Corridor c, int leg) async {
         ],
       ),
     );
-    if (agency == null || !context.mounted) return;
-  } else if (vehicle == 'bus') {
-    agency = 'generic';
+    if (picked == null || !context.mounted) return;
+    agency = picked;
   }
 
   await startDrive(
@@ -86,7 +58,7 @@ Future<void> startTrip(BuildContext context, Corridor c, int leg) async {
     Mission(
       MissionKind.trip,
       leg: TripLeg(c, leg),
-      vehicleKind: vehicle,
+      vehicleKind: 'bus',
       busAgency: agency,
     ),
   );

@@ -11,6 +11,7 @@ import 'city_plan_page.dart';
 import 'common.dart';
 import 'launch.dart';
 import 'trips_page.dart';
+import 'screen_music.dart';
 
 /// Cities shown on the map: Congo-Brazzaville only for now (other countries
 /// will come later).
@@ -39,7 +40,7 @@ class _WorldMapPageState extends State<WorldMapPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return ScreenMusic(MusicTrack.navigation, child: Scaffold(
       backgroundColor: const Color(0xFF0A1424),
       appBar: AppBar(
         backgroundColor: const Color(0xFF0B0F1A),
@@ -75,7 +76,7 @@ class _WorldMapPageState extends State<WorldMapPage> {
           );
         },
       ),
-    );
+    ));
   }
 
   void _tap(_Projection proj, Offset at) {

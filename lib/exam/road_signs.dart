@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
+import '../drive/gpu_queue.dart';
 
 /// Road signs drawn in code (Vienna convention, used in Congo).
 enum Sign {
@@ -433,9 +434,14 @@ Future<(int, int, List<int>)> rasterizeSign(Sign sign, {int size = 128}) async {
   final c = Canvas(rec);
   c.scale(size / 100);
   paintSign(c, sign);
-  final img = await rec.endRecording().toImage(size, size);
-  final data = await img.toByteData(format: ui.ImageByteFormat.rawStraightRgba);
-  img.dispose();
+  final pic = rec.endRecording();
+  final data = await GpuQueue.run(() async {
+    final img = await pic.toImage(size, size);
+    final d = await img.toByteData(format: ui.ImageByteFormat.rawStraightRgba);
+    img.dispose();
+    return d;
+  });
+  pic.dispose();
   return (size, size, data!.buffer.asUint8List().toList());
 }
 

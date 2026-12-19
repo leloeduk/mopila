@@ -70,8 +70,9 @@ class _RewardOverlayState extends State<RewardOverlay> {
     if (!mounted) return;
     setState(() => _current = _queue.isEmpty ? null : _queue.removeFirst());
     if (_current != null) {
-      // Each reward toast gets its jingle (a fanfare for the big ones).
-      Sound.instance.ui(_current!.big ? Sfx.pass : Sfx.success);
+      // Each reward toast gets its jingle: points, or the level-up fanfare
+      // for the big ones (a new level, a badge).
+      Sound.instance.clip(_current!.big ? SoundClip.levelUp : SoundClip.rewardPoints);
       _timer = Timer(Duration(milliseconds: _current!.big ? 2800 : 1600), _next);
     }
   }
@@ -553,7 +554,7 @@ class _LeaderboardPageState extends State<LeaderboardPage> {
   void initState() {
     super.initState();
     if (AuthService.instance.signedIn) {
-      _future = CloudSync.instance.push().then((_) => CloudSync.instance.leaderboard());
+      _future = CloudSync.instance.flush().then((_) => CloudSync.instance.leaderboard());
     }
   }
 
@@ -599,7 +600,7 @@ class _LeaderboardPageState extends State<LeaderboardPage> {
                     final list = snap.data!;
                     return RefreshIndicator(
                       onRefresh: () async {
-                        setState(() => _future = CloudSync.instance.leaderboard());
+                        setState(() => _future = CloudSync.instance.leaderboard(fresh: true));
                         await _future;
                       },
                       child: ListView.builder(

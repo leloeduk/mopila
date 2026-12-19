@@ -112,8 +112,7 @@ class _AdsPageState extends State<AdsPage> {
       return;
     }
     if ((_mine ?? const []).where((a) => a.status != 'rejected').length >= AdService.perUser) {
-      _snack(app.tr('Tu as déjà ${AdService.perUser} publicités. Supprimes-en une d\'abord.',
-          'You already have ${AdService.perUser} ads. Delete one first.'));
+      _snack(app.tr('Tu as déjà ${AdService.perUser} publicités. Supprimes-en une d\'abord.', 'You already have ${AdService.perUser} ads. Delete one first.'));
       return;
     }
     setState(() => _busy = true);
@@ -140,106 +139,146 @@ class _AdsPageState extends State<AdsPage> {
   Widget build(BuildContext context) {
     final auth = AuthService.instance;
     return Scaffold(
-      backgroundColor: const Color(0xFF0B0F1A),
-      appBar: AppBar(backgroundColor: const Color(0xFF0B0F1A), title: Text(app.tr('Ma publicité', 'My ad'))),
+      backgroundColor: Duo.bg,
+      appBar: AppBar(
+        backgroundColor: Duo.bg,
+        surfaceTintColor: Colors.transparent,
+        titleSpacing: 0,
+        title: Row(
+          children: [
+            const MopilaLogo(size: 30),
+            const SizedBox(width: 10),
+            Text(app.tr('Ma publicité', 'My ad'), style: const TextStyle(fontWeight: FontWeight.w900)),
+          ],
+        ),
+      ),
       body: ListenableBuilder(
         listenable: Listenable.merge([app, auth]),
-        builder: (context, _) => ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
-          children: [
-            Text(
-              app.tr(
-                'Ta publicité sur les panneaux des villes et des routes en 3D : ton nom ou ton commerce, un slogan, ton contact et, si tu veux, une photo. '
-                    '${fcfa(UserAd.pricePerDay)} par jour, payés par Mobile Money : dès le paiement reçu, ta pub est sur la route pour tous les joueurs.',
-                'Your ad on the billboards of the 3D cities and roads: your name or shop, a slogan, your contact and, if you want, a photo. '
-                    '${fcfa(UserAd.pricePerDay)} a day, paid by Mobile Money: as soon as it is paid, your ad is on the road for every player.',
-              ),
-              style: const TextStyle(color: Colors.white70, height: 1.4),
-            ),
-            const SizedBox(height: 16),
-            if (!auth.available || !auth.signedIn) ...[
-              Text(app.tr('Connecte-toi pour publier une annonce.', 'Sign in to post an ad.'), style: const TextStyle(color: Colors.white70)),
-              const SizedBox(height: 10),
-              FilledButton.icon(
-                onPressed: () {
-                  Navigator.of(context).popUntil((r) => r.isFirst);
-                  auth.showLogin();
-                },
-                icon: const Icon(Icons.login),
-                label: Text(app.tr('Se connecter', 'Sign in')),
-              ),
-            ] else ...[
-              BoardPreview(Billboard.of(_draft().withDefaults(app.tr('TON NOM ICI', 'YOUR NAME HERE')))),
-              const SizedBox(height: 14),
-              _field(_title, app.tr('Nom / commerce', 'Name / shop'), UserAd.maxTitle, Icons.storefront),
-              _field(_line, app.tr('Slogan (facultatif)', 'Slogan (optional)'), UserAd.maxLine, Icons.short_text),
-              _field(_contact, app.tr('Contact (WhatsApp, téléphone ou site web)', 'Contact (WhatsApp, phone or website)'), UserAd.maxContact, Icons.phone,
-                  type: TextInputType.phone),
-              const SizedBox(height: 4),
-              Text(app.tr('Couleur du panneau', 'Board colour'), style: const TextStyle(color: Colors.white70)),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 10,
+        builder: (context, _) {
+          final mine = _mine;
+          final active = (mine ?? const <UserAd>[]).where((a) => a.status != 'rejected').length;
+          return Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 640),
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 40),
                 children: [
-                  for (var i = 0; i < _palette.length; i++)
-                    GestureDetector(
-                      onTap: () => setState(() => _color = i),
-                      child: Container(
-                        width: 38,
-                        height: 38,
-                        decoration: BoxDecoration(
-                          color: Color(_palette[i].$1),
-                          shape: BoxShape.circle,
-                          border: Border.all(color: i == _color ? Duo.yellow : Colors.white24, width: i == _color ? 3 : 1),
-                        ),
+                  const _Hero(),
+                  const SizedBox(height: 18),
+                  if (!auth.available || !auth.signedIn)
+                    _SignInCard(
+                      onSignIn: () {
+                        Navigator.of(context).popUntil((r) => r.isFirst);
+                        auth.showLogin();
+                      },
+                    )
+                  else ...[
+                    _Label(Icons.visibility_outlined, app.tr('Aperçu en direct', 'Live preview')),
+                    _BillboardFrame(child: BoardPreview(Billboard.of(_draft().withDefaults(app.tr('TON NOM ICI', 'YOUR NAME HERE'))))),
+                    const SizedBox(height: 18),
+                    _Label(Icons.edit_note_rounded, app.tr('Ton annonce', 'Your ad')),
+                    ChunkyCard(
+                      padding: const EdgeInsets.fromLTRB(14, 16, 14, 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _field(_title, app.tr('Nom / commerce', 'Name / shop'), UserAd.maxTitle, Icons.storefront_rounded),
+                          _field(_line, app.tr('Slogan (facultatif)', 'Slogan (optional)'), UserAd.maxLine, Icons.format_quote_rounded),
+                          _field(
+                            _contact,
+                            app.tr('Contact : WhatsApp, téléphone ou site', 'Contact: WhatsApp, phone or website'),
+                            UserAd.maxContact,
+                            Icons.phone_rounded,
+                            type: TextInputType.phone,
+                          ),
+                        ],
                       ),
                     ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  OutlinedButton.icon(
-                    onPressed: _busy ? null : _pickPicture,
-                    icon: const Icon(Icons.add_photo_alternate_outlined),
-                    label: Text(_picture == null ? app.tr('Ajouter une image', 'Add a picture') : app.tr('Changer l\'image', 'Change picture')),
-                  ),
-                  if (_picture != null) ...[
-                    const SizedBox(width: 8),
-                    TextButton(onPressed: () => setState(() => _picture = null), child: Text(app.tr('Retirer', 'Remove'))),
+                    const SizedBox(height: 18),
+                    _Label(Icons.palette_outlined, app.tr('Couleur du panneau', 'Board colour')),
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 12,
+                      children: [
+                        for (var i = 0; i < _palette.length; i++)
+                          _Swatch(
+                            bg: Color(_palette[i].$1),
+                            fg: Color(_palette[i].$2),
+                            selected: i == _color,
+                            onTap: () {
+                              Sound.instance.ui(Sfx.select);
+                              setState(() => _color = i);
+                            },
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 18),
+                    _Label(Icons.image_outlined, app.tr('Photo (facultatif)', 'Photo (optional)')),
+                    _PhotoPicker(picture: _picture, busy: _busy, onPick: _pickPicture, onRemove: () => setState(() => _picture = null)),
+                    const SizedBox(height: 22),
+                    ChunkyButton(
+                      color: Duo.green,
+                      height: 58,
+                      onTap: _busy ? null : _submit,
+                      child: _busy
+                          ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))
+                          : Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.campaign_rounded, size: 24),
+                                const SizedBox(width: 10),
+                                Flexible(child: Text(app.tr('PUBLIER MA PUB', 'POST MY AD'), overflow: TextOverflow.ellipsis)),
+                              ],
+                            ),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(Icons.lock_outline_rounded, size: 14, color: Duo.sub),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            app.tr('Visible seulement par toi tant qu\'elle n\'est pas payée.', 'Only you see it until it is paid.'),
+                            style: const TextStyle(color: Duo.sub, fontSize: 12.5),
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 28),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(app.tr('Mes publicités', 'My ads'), style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w900)),
+                        ),
+                        if (mine != null) _Pill('$active / ${AdService.perUser}', active >= AdService.perUser ? Duo.orange : Duo.sub),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    if (mine == null)
+                      const Center(
+                        child: Padding(padding: EdgeInsets.all(16), child: CircularProgressIndicator()),
+                      )
+                    else if (mine.isEmpty)
+                      const _EmptyAds()
+                    else
+                      for (final a in mine) _AdTile(a, onDelete: () => _delete(a), onPay: a.status == 'rejected' ? null : () => _payFor(a)),
+                    if (_admin) ...[
+                      const SizedBox(height: 28),
+                      Text(app.tr('À valider (modération)', 'To review (moderation)'), style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w900)),
+                      const SizedBox(height: 10),
+                      if ((_pending ?? const []).isEmpty)
+                        Text(app.tr('Rien en attente.', 'Nothing waiting.'), style: const TextStyle(color: Duo.sub))
+                      else
+                        for (final a in _pending!) _AdTile(a, onReview: (ok) => _review(a, ok)),
+                    ],
                   ],
                 ],
               ),
-              const SizedBox(height: 14),
-              FilledButton.icon(
-                style: FilledButton.styleFrom(backgroundColor: Duo.green, minimumSize: const Size.fromHeight(52)),
-                onPressed: _busy ? null : _submit,
-                icon: _busy
-                    ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                    : const Icon(Icons.campaign),
-                label: Text(app.tr('PUBLIER MA PUB', 'POST MY AD'), style: const TextStyle(fontWeight: FontWeight.w900)),
-              ),
-              const SizedBox(height: 24),
-              Text(app.tr('Mes publicités', 'My ads'), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
-              const SizedBox(height: 8),
-              if (_mine == null)
-                const Center(child: Padding(padding: EdgeInsets.all(16), child: CircularProgressIndicator()))
-              else if (_mine!.isEmpty)
-                Text(app.tr('Aucune pour l\'instant.', 'None yet.'), style: const TextStyle(color: Colors.white54))
-              else
-                for (final a in _mine!) _AdTile(a, onDelete: () => _delete(a), onPay: a.status == 'rejected' ? null : () => _payFor(a)),
-              if (_admin) ...[
-                const SizedBox(height: 24),
-                Text(app.tr('À valider (modération)', 'To review (moderation)'), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
-                const SizedBox(height: 8),
-                if ((_pending ?? const []).isEmpty)
-                  Text(app.tr('Rien en attente.', 'Nothing waiting.'), style: const TextStyle(color: Colors.white54))
-                else
-                  for (final a in _pending!) _AdTile(a, onReview: (ok) => _review(a, ok)),
-              ],
-            ],
-          ],
-        ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -251,7 +290,23 @@ class _AdsPageState extends State<AdsPage> {
       keyboardType: type,
       maxLength: max,
       inputFormatters: [LengthLimitingTextInputFormatter(max)],
-      decoration: InputDecoration(labelText: label, prefixIcon: Icon(icon), border: const OutlineInputBorder()),
+      style: const TextStyle(fontWeight: FontWeight.w700),
+      decoration: InputDecoration(
+        labelText: label,
+        prefixIcon: Icon(icon, color: Duo.sub),
+        filled: true,
+        fillColor: Duo.bg,
+        counterStyle: const TextStyle(color: Duo.sub, fontSize: 11),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: Duo.line, width: 1.5),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: Duo.yellow, width: 2),
+        ),
+      ),
     ),
   );
 
@@ -281,6 +336,8 @@ class _AdsPageState extends State<AdsPage> {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      showDragHandle: true,
+      backgroundColor: Duo.card,
       builder: (c) => _AdPaySheet(
         ad: ad,
         onPaid: () {
@@ -305,9 +362,339 @@ class _AdsPageState extends State<AdsPage> {
 
 extension on UserAd {
   /// The draft with a placeholder name, for the preview of an empty form.
-  UserAd withDefaults(String name) => title.isNotEmpty
-      ? this
-      : UserAd(uid: uid, title: name, line: line, contact: contact, bg: bg, fg: fg, image: image);
+  UserAd withDefaults(String name) => title.isNotEmpty ? this : UserAd(uid: uid, title: name, line: line, contact: contact, bg: bg, fg: fg, image: image);
+}
+
+/// Top of the page: what it is, the price and the three steps.
+class _Hero extends StatelessWidget {
+  const _Hero();
+
+  @override
+  Widget build(BuildContext context) {
+    Widget step(int n, IconData icon, String text) => Expanded(
+      child: Column(
+        children: [
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: .14),
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.white.withValues(alpha: .25)),
+            ),
+            child: Icon(icon, size: 20, color: Colors.white),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '$n. $text',
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, height: 1.2),
+          ),
+        ],
+      ),
+    );
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(22),
+        gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF1E6BD6), Color(0xFF0E3F8F), Color(0xFF2B1B6B)]),
+        boxShadow: const [BoxShadow(color: Color(0xFF07203F), offset: Offset(0, 5))],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      app.tr('Ta pub sur les routes 3D', 'Your ad on the 3D roads'),
+                      style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w900, height: 1.15),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      app.tr(
+                        'Ton commerce sur les panneaux des villes et des routes nationales, vu par tous les joueurs.',
+                        'Your shop on the billboards of the cities and national roads, seen by every player.',
+                      ),
+                      style: TextStyle(color: Colors.white.withValues(alpha: .82), height: 1.35, fontSize: 13.5),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              const Icon(Icons.campaign_rounded, size: 52, color: Duo.yellow),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(color: Duo.yellow, borderRadius: BorderRadius.circular(20)),
+            child: Text(
+              app.tr('${fcfa(UserAd.pricePerDay)} / jour', '${fcfa(UserAd.pricePerDay)} / day'),
+              style: const TextStyle(color: Color(0xFF14120A), fontWeight: FontWeight.w900),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              step(1, Icons.edit_rounded, app.tr('Crée', 'Create')),
+              step(2, Icons.phone_iphone_rounded, app.tr('Paie (Mobile Money)', 'Pay (Mobile Money)')),
+              step(3, Icons.add_road_rounded, app.tr('Sur la route', 'On the road')),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SignInCard extends StatelessWidget {
+  const _SignInCard({required this.onSignIn});
+  final VoidCallback onSignIn;
+
+  @override
+  Widget build(BuildContext context) => ChunkyCard(
+    padding: const EdgeInsets.all(18),
+    child: Column(
+      children: [
+        const Icon(Icons.lock_person_rounded, size: 44, color: Duo.yellow),
+        const SizedBox(height: 10),
+        Text(
+          app.tr('Connecte-toi pour publier une annonce.', 'Sign in to post an ad.'),
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+        ),
+        const SizedBox(height: 14),
+        ChunkyButton(
+          color: Duo.blue,
+          onTap: onSignIn,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [const Icon(Icons.login_rounded), const SizedBox(width: 8), Text(app.tr('SE CONNECTER', 'SIGN IN'))],
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+/// Small section title.
+class _Label extends StatelessWidget {
+  const _Label(this.icon, this.text);
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 8, left: 2),
+    child: Row(
+      children: [
+        Icon(icon, size: 17, color: Duo.sub),
+        const SizedBox(width: 6),
+        Text(
+          text.toUpperCase(),
+          style: const TextStyle(color: Duo.sub, fontSize: 12.5, fontWeight: FontWeight.w900, letterSpacing: 1),
+        ),
+      ],
+    ),
+  );
+}
+
+class _Pill extends StatelessWidget {
+  const _Pill(this.text, this.color, {this.icon});
+  final String text;
+  final Color color;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+    decoration: BoxDecoration(
+      color: color.withValues(alpha: .16),
+      borderRadius: BorderRadius.circular(20),
+      border: Border.all(color: color.withValues(alpha: .6)),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (icon != null) ...[Icon(icon, size: 14, color: color), const SizedBox(width: 5)],
+        Flexible(
+          child: Text(
+            text,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 12.5),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+/// The preview drawn as a real roadside board: a dark frame on two posts.
+class _BillboardFrame extends StatelessWidget {
+  const _BillboardFrame({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      Container(
+        padding: const EdgeInsets.all(6),
+        decoration: BoxDecoration(
+          color: const Color(0xFF1C2433),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: const Color(0xFF2E3A50), width: 2),
+          boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 18, offset: Offset(0, 8))],
+        ),
+        child: child,
+      ),
+      Row(
+        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+        children: [
+          for (var i = 0; i < 2; i++)
+            Container(
+              width: 12,
+              height: 26,
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(colors: [Color(0xFF3A465C), Color(0xFF242E40)]),
+                borderRadius: BorderRadius.vertical(bottom: Radius.circular(3)),
+              ),
+            ),
+        ],
+      ),
+      Container(
+        height: 6,
+        margin: const EdgeInsets.symmetric(horizontal: 40),
+        decoration: BoxDecoration(color: Colors.black.withValues(alpha: .35), borderRadius: BorderRadius.circular(6)),
+      ),
+    ],
+  );
+}
+
+/// A board colour: the background with a sample of its text colour.
+class _Swatch extends StatelessWidget {
+  const _Swatch({required this.bg, required this.fg, required this.selected, required this.onTap});
+  final Color bg, fg;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    selected: selected,
+    child: GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        width: 50,
+        height: 50,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: selected ? Duo.yellow : Colors.white24, width: selected ? 3.5 : 1.5),
+          boxShadow: selected ? [BoxShadow(color: Duo.yellow.withValues(alpha: .35), blurRadius: 10)] : null,
+        ),
+        child: selected
+            ? Icon(Icons.check_rounded, color: fg, size: 26)
+            : Text(
+                'Aa',
+                style: TextStyle(color: fg, fontWeight: FontWeight.w900, fontSize: 15),
+              ),
+      ),
+    ),
+  );
+}
+
+/// The optional photo: a big target to add one, or its thumbnail.
+class _PhotoPicker extends StatelessWidget {
+  const _PhotoPicker({required this.picture, required this.busy, required this.onPick, required this.onRemove});
+  final Uint8List? picture;
+  final bool busy;
+  final VoidCallback onPick, onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = picture;
+    return ChunkyCard(
+      onTap: busy ? null : onPick,
+      padding: const EdgeInsets.all(12),
+      child: Row(
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: Container(
+              width: 64,
+              height: 64,
+              color: Duo.bg,
+              child: busy
+                  ? const Center(child: SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2.5)))
+                  : p != null
+                  ? Image.memory(p, fit: BoxFit.cover)
+                  : const Icon(Icons.add_photo_alternate_rounded, color: Duo.blue, size: 32),
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  p == null ? app.tr('Ajouter une photo', 'Add a photo') : app.tr('Changer la photo', 'Change the photo'),
+                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  app.tr('Ton logo ou ta boutique, en JPEG ou PNG', 'Your logo or shop, JPEG or PNG'),
+                  style: const TextStyle(color: Duo.sub, fontSize: 12.5),
+                ),
+              ],
+            ),
+          ),
+          if (p != null)
+            IconButton(
+              tooltip: app.tr('Retirer', 'Remove'),
+              onPressed: onRemove,
+              icon: const Icon(Icons.close_rounded, color: Duo.sub),
+            )
+          else
+            const Icon(Icons.chevron_right_rounded, color: Duo.sub),
+        ],
+      ),
+    );
+  }
+}
+
+class _EmptyAds extends StatelessWidget {
+  const _EmptyAds();
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(vertical: 22, horizontal: 16),
+    decoration: BoxDecoration(
+      borderRadius: BorderRadius.circular(18),
+      border: Border.all(color: Duo.line, width: 2),
+    ),
+    child: Column(
+      children: [
+        const Icon(Icons.signpost_outlined, size: 40, color: Duo.sub),
+        const SizedBox(height: 8),
+        Text(app.tr('Aucune publicité pour l\'instant.', 'No ads yet.'), style: const TextStyle(fontWeight: FontWeight.w800)),
+        const SizedBox(height: 4),
+        Text(
+          app.tr('Remplis le formulaire ci-dessus : ta première pub est à deux minutes.', 'Fill in the form above: your first ad is two minutes away.'),
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: Duo.sub, fontSize: 13),
+        ),
+      ],
+    ),
+  );
 }
 
 class _AdTile extends StatelessWidget {
@@ -319,46 +706,71 @@ class _AdTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final until = ad.paidUntil;
-    final (label, color) = switch (ad.status) {
-      'rejected' => (app.tr('Refusée', 'Rejected'), Duo.red),
+    final (label, color, icon) = switch (ad.status) {
+      'rejected' => (app.tr('Refusée', 'Rejected'), Duo.red, Icons.block_rounded),
       'approved' when ad.live => (
         until == null ? app.tr('Sur la route', 'On the road') : app.tr('Sur la route jusqu\'au ${_date(until)}', 'On the road until ${_date(until)}'),
         Duo.green,
+        Icons.check_circle_rounded,
       ),
-      'approved' => (app.tr('Terminée', 'Ended'), Duo.orange),
-      _ => (app.tr('Pas encore payée', 'Not paid yet'), Duo.orange),
+      'approved' => (app.tr('Terminée', 'Ended'), Duo.sub, Icons.history_rounded),
+      _ => (app.tr('Pas encore payée', 'Not paid yet'), Duo.orange, Icons.hourglass_top_rounded),
     };
-    return Card(
-      color: const Color(0xFF131A2B),
-      margin: const EdgeInsets.only(bottom: 10),
-      child: Padding(
-        padding: const EdgeInsets.all(10),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: ChunkyCard(
+        border: ad.live ? Duo.edge(Duo.green) : Duo.line,
+        padding: const EdgeInsets.all(12),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            BoardPreview(Billboard.of(ad)),
-            const SizedBox(height: 8),
             Row(
               children: [
-                Flexible(
-                  child: Chip(label: Text(label, overflow: TextOverflow.ellipsis), backgroundColor: color.withValues(alpha: 0.25), side: BorderSide(color: color)),
-                ),
+                Flexible(child: _Pill(label, color, icon: icon)),
                 const Spacer(),
-                if (onPay != null)
-                  FilledButton.icon(
-                    style: FilledButton.styleFrom(backgroundColor: Duo.green),
-                    onPressed: onPay,
-                    icon: const Icon(Icons.add_road, size: 18),
-                    label: Text(ad.live ? app.tr('Prolonger', 'Extend') : app.tr('Mettre sur la route', 'Put on the road')),
-                  ),
                 if (onDelete != null)
-                  IconButton(tooltip: app.tr('Supprimer', 'Delete'), onPressed: onDelete, icon: const Icon(Icons.delete_outline)),
-                if (onReview != null) ...[
-                  TextButton(onPressed: () => onReview!(false), child: Text(app.tr('Refuser', 'Reject'))),
-                  FilledButton(onPressed: () => onReview!(true), child: Text(app.tr('Approuver', 'Approve'))),
-                ],
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: app.tr('Supprimer', 'Delete'),
+                    onPressed: onDelete,
+                    icon: const Icon(Icons.delete_outline_rounded, color: Duo.sub),
+                  ),
               ],
             ),
+            const SizedBox(height: 10),
+            ClipRRect(borderRadius: BorderRadius.circular(10), child: BoardPreview(Billboard.of(ad))),
+            if (onPay != null) ...[
+              const SizedBox(height: 12),
+              ChunkyButton(
+                color: ad.live ? Duo.blue : Duo.green,
+                height: 48,
+                onTap: onPay,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(ad.live ? Icons.more_time_rounded : Icons.add_road_rounded, size: 20),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(ad.live ? app.tr('PROLONGER', 'EXTEND') : app.tr('METTRE SUR LA ROUTE', 'PUT ON THE ROAD'), overflow: TextOverflow.ellipsis),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            if (onReview != null) ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: ChunkyButton(outlined: true, color: Duo.red, height: 46, onTap: () => onReview!(false), child: Text(app.tr('REFUSER', 'REJECT'))),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: ChunkyButton(color: Duo.green, height: 46, onTap: () => onReview!(true), child: Text(app.tr('APPROUVER', 'APPROVE'))),
+                  ),
+                ],
+              ),
+            ],
           ],
         ),
       ),
@@ -392,31 +804,59 @@ class _AdPaySheetState extends State<_AdPaySheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(app.tr('Mettre ma pub sur la route', 'Put my ad on the road'),
-                style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w900, color: Colors.white)),
+            Text(
+              app.tr('Mettre ma pub sur la route', 'Put my ad on the road'),
+              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: Colors.white),
+            ),
             const SizedBox(height: 4),
             Text(
-              app.tr('${fcfa(UserAd.pricePerDay)} par jour. Ta pub apparaît sur les panneaux des villes et des routes dès le paiement reçu.',
-                  '${fcfa(UserAd.pricePerDay)} a day. Your ad shows on the city and road billboards as soon as it is paid.'),
-              style: const TextStyle(color: Colors.white70),
+              app.tr(
+                '${fcfa(UserAd.pricePerDay)} par jour. Ta pub apparaît sur les panneaux des villes et des routes dès le paiement reçu.',
+                '${fcfa(UserAd.pricePerDay)} a day. Your ad shows on the city and road billboards as soon as it is paid.',
+              ),
+              style: const TextStyle(color: Duo.sub, height: 1.35),
             ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
+            const SizedBox(height: 14),
+            ClipRRect(borderRadius: BorderRadius.circular(10), child: BoardPreview(Billboard.of(widget.ad))),
+            const SizedBox(height: 14),
+            Text(
+              app.tr('COMBIEN DE JOURS ?', 'HOW MANY DAYS?'),
+              style: const TextStyle(color: Duo.sub, fontSize: 12.5, fontWeight: FontWeight.w900, letterSpacing: 1),
+            ),
+            const SizedBox(height: 8),
+            Row(
               children: [
-                for (final d in _choices)
-                  ChoiceChip(
-                    label: Text(d == 1 ? app.tr('1 jour', '1 day') : app.tr('$d jours', '$d days')),
-                    selected: _days == d,
-                    onSelected: (_) => setState(() => _days = d),
+                for (final d in _choices) ...[
+                  if (d != _choices.first) const SizedBox(width: 8),
+                  Expanded(
+                    child: _DaysCard(days: d, selected: _days == d, best: d == 7, onTap: () => setState(() => _days = d)),
                   ),
+                ],
               ],
             ),
-            const SizedBox(height: 10),
-            Text(app.tr('Total : ${fcfa(total)}', 'Total: ${fcfa(total)}'),
-                style: const TextStyle(color: Duo.yellow, fontSize: 17, fontWeight: FontWeight.w900)),
-            const SizedBox(height: 12),
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              decoration: BoxDecoration(
+                color: Duo.bg,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: Duo.line, width: 1.5),
+              ),
+              child: Row(
+                children: [
+                  Text(
+                    app.tr('Total', 'Total'),
+                    style: const TextStyle(color: Duo.sub, fontWeight: FontWeight.w800),
+                  ),
+                  const Spacer(),
+                  Text(
+                    fcfa(total),
+                    style: const TextStyle(color: Duo.yellow, fontSize: 20, fontWeight: FontWeight.w900),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
             MobileMoneyForm(
               key: ValueKey(_days),
               amount: total,
@@ -429,6 +869,66 @@ class _AdPaySheetState extends State<_AdPaySheet> {
       ),
     );
   }
+}
+
+/// One duration in the payment sheet: days and price.
+class _DaysCard extends StatelessWidget {
+  const _DaysCard({required this.days, required this.selected, required this.best, required this.onTap});
+  final int days;
+  final bool selected, best;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    selected: selected,
+    child: GestureDetector(
+      onTap: () {
+        Sound.instance.ui(Sfx.select);
+        onTap();
+      },
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 150),
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            decoration: BoxDecoration(
+              color: selected ? Duo.blue.withValues(alpha: .22) : Duo.bg,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: selected ? Duo.yellow : Duo.line, width: selected ? 2.5 : 1.5),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('$days', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
+                Text(
+                  days == 1 ? app.tr('jour', 'day') : app.tr('jours', 'days'),
+                  style: const TextStyle(color: Duo.sub, fontSize: 11.5, fontWeight: FontWeight.w700),
+                ),
+              ],
+            ),
+          ),
+          if (best)
+            Positioned(
+              top: -9,
+              left: 0,
+              right: 0,
+              child: Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                  decoration: BoxDecoration(color: Duo.yellow, borderRadius: BorderRadius.circular(8)),
+                  child: const Text(
+                    '★',
+                    style: TextStyle(color: Color(0xFF14120A), fontSize: 11, fontWeight: FontWeight.w900),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    ),
+  );
 }
 
 /// The board exactly as the city shows it (2:1).
@@ -481,10 +981,7 @@ class _BoardPreviewState extends State<BoardPreview> {
   @override
   Widget build(BuildContext context) => ClipRRect(
     borderRadius: BorderRadius.circular(8),
-    child: AspectRatio(
-      aspectRatio: 2,
-      child: CustomPaint(painter: _BoardPainter(widget.board, widget.board.picture == null ? null : _pic, app.lang)),
-    ),
+    child: AspectRatio(aspectRatio: 2, child: CustomPaint(painter: _BoardPainter(widget.board, widget.board.picture == null ? null : _pic, app.lang))),
   );
 }
 

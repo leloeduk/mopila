@@ -13,6 +13,8 @@ import 'glb_models.dart';
 import 'labels.dart';
 import 'ground.dart';
 import 'mesh_acc.dart';
+import 'gpu_queue.dart';
+import 'package:flutter/scheduler.dart' show SchedulerBinding;
 
 PhysicallyBasedMaterial pbr(
   double r,
@@ -197,7 +199,7 @@ class DriveMaterials {
     final List<Texture2D> t;
     try {
       t = await Future.wait([
-        for (final n in names) Texture2D.fromAsset('$dir$n.jpg'),
+        for (final n in names) GpuQueue.run(() => Texture2D.fromAsset('$dir$n.jpg'), urgent: true),
       ]);
     } catch (e) {
       debugPrint('City textures not loaded: $e');
@@ -471,6 +473,7 @@ class CityWorld {
     await signs.prepare([
       Sign.stop,
       Sign.giveWay,
+      Sign.priorityRight,
       Sign.noEntry,
       Sign.roundaboutMandatory,
       Sign.speed30,
@@ -1191,6 +1194,20 @@ class CityWorld {
       ..position = vm.Vector3(at.x, 0, at.y)
       ..rotation = facing(dir)
       ..add(GlbModels.front(model.clone()));
+    // The company's coaches parked on both sides of its station (in the
+    // cities; on the national roads the coaches have their own yard).
+    if (map.attribution != 'Mopila') {
+      final coach = identical(model, GlbModels.gareOcean)
+          ? GlbModels.oceanBus ?? GlbModels.bus
+          : GlbModels.nzokoBus ?? GlbModels.bus;
+      if (coach != null) {
+        for (final x in const [-21.0, 21.0]) {
+          n.add(Node(name: 'coach-parked')
+            ..position = vm.Vector3(x, 0, 0)
+            ..add(GlbModels.front(coach.clone())));
+        }
+      }
+    }
     root.add(n);
     if (name.startsWith('agence:')) _agenceNodes[name] = n;
   }
@@ -1295,7 +1312,7 @@ class CityWorld {
   void stream(vm.Vector2 p) {
     if (_loading.isEmpty) {
       final next = _missing(p, keepRadius);
-      if (next.isNotEmpty) unawaited(_buildTile(next.first.$1, next.first.$2));
+      if (next.isNotEmpty) unawaited(_buildTile(next.first.$1, next.first.$2, smooth: true));
     }
     final far = [
       for (final t in _tiles.values)
@@ -1307,7 +1324,13 @@ class CityWorld {
     }
   }
 
-  Future<void> _buildTile(int ix, int iz) async {
+  /// While driving ([smooth]) a tile is built in steps, one per frame, so
+  /// the frame rate does not drop each time a block of the city appears.
+  Future<void> _buildTile(int ix, int iz, {bool smooth = false}) async {
+    Future<void> breathe() async {
+      if (smooth && !_disposed) await SchedulerBinding.instance.endOfFrame;
+    }
+
     final k = _key(ix, iz);
     _loading.add(k);
     try {
@@ -1332,8 +1355,12 @@ class CityWorld {
       } else {
         bs = [for (final b in bs) ?_clearOfRoads(b)];
       }
+      await breathe();
+      if (_disposed) return;
       _roadsOf(k, tile.node);
       _lampsOf(k, tile.node);
+      await breathe();
+      if (_disposed) return;
       final plain = <Building>[];
       for (final b in bs) {
         if (_underClear(b)) continue;
@@ -1345,8 +1372,12 @@ class CityWorld {
         }
       }
       _buildingsMesh(plain, k, tile.node);
+      await breathe();
+      if (_disposed) return;
       _treesMesh(ts, tile.node);
       _crowdOf(k, tile.node);
+      await breathe();
+      if (_disposed) return;
       _controlsOf(k, tile);
       _tiles[k] = tile;
       Ground.liftTree(tile.node);
@@ -1384,7 +1415,7 @@ class CityWorld {
     if (sea == null) return; // inland city
     final Node model;
     try {
-      model = await loadScene('assets/models/lifebuoy.glb');
+      model = await GpuQueue.run(() => loadScene('assets/models/lifebuoy.glb'));
     } catch (e) {
       debugPrint('Lifebuoy model not loaded: $e');
       return;
@@ -1544,7 +1575,15 @@ class CityWorld {
         line(half - 0.35, dashed: false, w: 0.12);
         line(-(half - 0.35), dashed: false, w: 0.12);
       }
-      if (_hasMedian(e)) {
+      if (map.trip && e.twoWay && e.rank >= 4) {
+        // National road: no central strip, a dashed white line between the
+        // two directions (overtaking allowed when the way is clear), long
+        // dashes as on the RN, and the edge lines above.
+        for (var s = ra; s + 0.5 < e.length - rb; s += 12) {
+          final s1 = math.min(s + 5, e.length - rb);
+          _ribbon(paint, [e.at(s), e.at((s + s1) / 2), e.at(s1)], 0.18, 0);
+        }
+      } else if (_hasMedian(e)) {
         // Wide two-way boulevard: a raised central strip, red-and-white curb
         // and paving, one way on each side, lane lines on each side.
         final ma = stopLineDistance(e.a) + 3, mb = stopLineDistance(e.b) + 3;
@@ -2229,7 +2268,8 @@ class CityWorld {
     final heads = InstancedMesh(geometry: _crowdHead, material: _crowdMat, cullInstances: true, sortTransparentInstances: false);
     final rng = math.Random(k * 92821 + 7);
     // Phones: a little more space between bystanders.
-    final (minGap, gapRange) = lite ? (2.0, 1.6) : (1.0, 1.0);
+    // Small phones: a lighter crowd (fewer figures to draw every frame).
+    final (minGap, gapRange) = lite ? (3.5, 2.5) : (1.0, 1.0);
     vm.Vector4 col((double, double, double) c, double v) => vm.Vector4(c.$1 * v, c.$2 * v, c.$3 * v, 1);
     for (final e in edges) {
       // Town streets only: no crowd on the open national road.
@@ -2472,6 +2512,9 @@ class CityWorld {
           _zebra(paint, e, ap);
         }
       }
+      // A real crossing (three streets or more) with nothing to regulate it:
+      // priority to the right, announced by its sign.
+      final crossing = j == null && es.where((x) => x.drivable && !x.roundabout).length >= 3;
       for (final e in es) {
         final c = map.control(e, n);
         if (c == Control.stop ||
@@ -2484,6 +2527,18 @@ class CityWorld {
               _sign(into, e, ap, Sign.roundaboutMandatory, up: 0.9);
             _stopLine(paint, e, ap, dashed: c != Control.stop);
           }
+        } else if (c == Control.none &&
+            crossing &&
+            e.drivable &&
+            !e.roundabout &&
+            e.length > 30 &&
+            !(e.oneWay && e.a == n) &&
+            // Phones: on the main streets only (fewer objects to draw).
+            (!lite || e.rank >= 2)) {
+          final ap = approach(e, n);
+          // About 10 m before the junction, on the right-hand verge.
+          final s = (ap.s + (e.b == n ? -10.0 : 10.0)).clamp(0.0, e.length);
+          _sign(into, e, (pos: e.at(s), dir: ap.dir, s: s), Sign.priorityRight);
         }
         // No-entry at the far end of one-way streets.
         if (e.b == n &&

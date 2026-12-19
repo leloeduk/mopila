@@ -8,6 +8,7 @@ import '../exam/categories.dart';
 import '../exam/question_bank.dart';
 import '../exam/road_signs.dart';
 import 'common.dart';
+import '../services/sound/sound.dart';
 
 /// The highway-code test: an exam (40 questions, 35 to pass, no feedback
 /// until the end) or practice by topic with the answer explained.
@@ -122,8 +123,11 @@ class _CodePageState extends State<CodePage> {
       });
       app.event('code_answered');
       if (a == _qs[_i].correct) {
+        Sound.instance.clip(SoundClip.correctAnswer);
         app.event('code_correct');
         app.addXp(2);
+      } else {
+        Sound.instance.clip(SoundClip.wrongAnswer);
       }
     }
   }

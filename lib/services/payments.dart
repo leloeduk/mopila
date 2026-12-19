@@ -130,7 +130,25 @@ class PaymentService {
 
   /// Error text for the player from a failed call.
   static String message(Object e) {
-    if (e is FirebaseFunctionsException) return e.message ?? e.code;
-    return e.toString();
+    final a = AppState.instance;
+    if (e is FirebaseFunctionsException) {
+      // The server's own messages (invalid number, unknown offer…) are
+      // already written for the player.
+      final own = e.message;
+      if (own != null && own.isNotEmpty && own.toLowerCase() != e.code.toLowerCase() && e.code != 'internal') return own;
+      return switch (e.code) {
+        'unauthenticated' => a.tr('Connecte-toi pour payer.', 'Sign in to pay.'),
+        'unavailable' || 'deadline-exceeded' => a.tr(
+          'Le serveur de paiement ne répond pas. Vérifie ta connexion et réessaie.',
+          'The payment server does not answer. Check your connection and try again.',
+        ),
+        'not-found' || 'internal' => a.tr(
+          'Le paiement est momentanément indisponible. Réessaie plus tard.',
+          'Payment is unavailable for now. Try again later.',
+        ),
+        _ => a.tr('Paiement impossible (${e.code}).', 'Payment failed (${e.code}).'),
+      };
+    }
+    return a.tr('Paiement impossible. Vérifie ta connexion.', 'Payment failed. Check your connection.');
   }
 }

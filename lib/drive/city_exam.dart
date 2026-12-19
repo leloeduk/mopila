@@ -63,9 +63,10 @@ class Mission {
     this.destination,
     this.destPos,
     this.startPos,
-    this.vehicleKind,
-    this.busAgency,
-  });
+    String? vehicleKind,
+    String? busAgency,
+  }) : _vehicleKind = vehicleKind,
+       _busAgency = busAgency;
   final MissionKind kind;
 
   /// City map (ignored for a trip).
@@ -79,11 +80,14 @@ class Mission {
   /// point to start from. Metres, x = east, y = north.
   final vm.Vector2? destPos, startPos;
 
-  /// Per-trip choice; null keeps the garage selection for other drive modes.
-  final String? vehicleKind;
+  final String? _vehicleKind, _busAgency;
 
-  /// Selected line for a bus trip ('nzoko', 'ocean', or 'generic').
-  final String? busAgency;
+  /// The national-road trips are driven by coach only; null keeps the
+  /// garage selection for the other drive modes.
+  String? get vehicleKind => kind == MissionKind.trip ? 'bus' : _vehicleKind;
+
+  /// The coach company of a trip ('nzoko', 'ocean', or 'generic').
+  String? get busAgency => kind == MissionKind.trip ? (_busAgency ?? 'generic') : _busAgency;
 
   CityInfo get cityOrDefault => city ?? AppState.instance.city;
 }
@@ -150,6 +154,7 @@ class CityCourse extends Course {
   int _sawIndicator = 0;
   final Map<int, double> _lineDist = {};
   final Map<int, double> _minSpeedBefore = {};
+  int? _waitingRed;
   double elapsed = 0;
   double _meters = 0;
   int _driven = 0;
@@ -162,6 +167,10 @@ class CityCourse extends Course {
     MissionKind.free => 60 * 60.0,
     _ => 25 * 60.0,
   };
+  @override
+  double? get timeLeft =>
+      completed || _endTimer >= 0 ? null : timeLimit - elapsed;
+
   Node? _beacon;
   bool arrived = false;
 
@@ -179,6 +188,9 @@ class CityCourse extends Course {
 
   @override
   bool get recordsStage => kind == MissionKind.exam;
+
+  @override
+  bool get themeMusic => kind == MissionKind.trip;
 
   @override
   L get title =>
@@ -480,6 +492,8 @@ class CityCourse extends Course {
       count: GameAssets.mobile ? (app.highQuality ? 14 : 10) : 30,
     );
     traffic.crossers = () => pedestrians.crossers;
+    // The learner's horn: the vehicles holding the way ahead move on.
+    g.onHorn = traffic.playerHorn;
     // Police patrols only in the real towns, never on the national roads.
     if (leg == null) {
       _police = PoliceCar(g.assets, g.scene);
@@ -1227,6 +1241,8 @@ class CityCourse extends Course {
       return;
     _policeCool = 120;
     p.start(g.pos, g.heading);
+    // The pursuit siren loops until the car stops or gets away.
+    Sound.instance.pursuit(true);
     g.say(
       app.tr(
         '🚓 Police ! Range-toi à droite et arrête-toi.',
@@ -1312,8 +1328,12 @@ class CityCourse extends Course {
     final p = _police;
     if (p == null) return;
     _policeCool = math.max(0, _policeCool - dt);
-    switch (p.update(dt, g.pos, g.heading, g.speed)) {
+    final event = p.update(dt, g.pos, g.heading, g.speed);
+    // End of the chase: pulled over, or got away.
+    if (event == 'stopped' || event == 'fled' || !p.active) Sound.instance.pursuit(false);
+    switch (event) {
       case 'stopped':
+        Sound.instance.clip(SoundClip.policeSiren);
         g.say(
           app.tr(
             'Contrôle de police : permis et papiers du véhicule, s\'il vous plaît…',
@@ -1372,6 +1392,7 @@ class CityCourse extends Course {
           g.speed > 4 &&
           _walkerCool <= 0) {
         _walkerCool = 6;
+        Sound.instance.clip(SoundClip.pedestrianWarning);
         _fault(
           const L(
             'Priorité au piéton non respectée',
@@ -1436,6 +1457,18 @@ class CityCourse extends Course {
     }
     final last = _lineDist[key];
     _lineDist[key] = d;
+    // Waiting at a red light: the green chime when it changes.
+    if (d > -1 && d < 15 && map.control(t.edge, node) == Control.light) {
+      final st = world.junctions[node]?.stateFor(t.edge, g.time) ?? 2;
+      if (st == 0 && g.speed.abs() < 0.5) {
+        _waitingRed = key;
+      } else if (st == 2 && _waitingRed == key) {
+        _waitingRed = null;
+        Sound.instance.clip(SoundClip.trafficGreen);
+      }
+    } else if (_waitingRed == key) {
+      _waitingRed = null;
+    }
     if (last == null || !(last > 0 && d <= 0) || g.speed < 0.3) return;
     if (last > 3) return; // jumped (re-located on another road)
     final minSpeed = _minSpeedBefore.remove(key) ?? 99;
@@ -1446,6 +1479,7 @@ class CityCourse extends Course {
       case Control.light:
         final st = world.junctions[node]?.stateFor(t.edge, g.time) ?? 2;
         if (st == 0) {
+          Sound.instance.clip(SoundClip.trafficRed);
           _fault(
             const L('Feu rouge non respecté', 'Ran a red light'),
             Severity.eliminatory,
@@ -1469,7 +1503,7 @@ class CityCourse extends Course {
             ),
             Severity.eliminatory,
           );
-        } else if (traffic.vehicleApproaching(centre, r + 16)) {
+        } else if (traffic.vehicleApproaching(centre, r + 16, mine: map.arriveDir(t.edge, node), inner: r)) {
           _fault(
             const L(
               'Refus de priorité au STOP',
@@ -1483,7 +1517,13 @@ class CityCourse extends Course {
             ..addXp(5, const L('STOP parfait', 'Perfect stop'));
         }
       case Control.giveWay || Control.roundabout:
-        if (traffic.vehicleApproaching(centre, r + 14)) {
+        if (traffic.vehicleApproaching(
+          centre,
+          r + 14,
+          mine: map.arriveDir(t.edge, node),
+          inner: r,
+          ring: ctrl == Control.roundabout,
+        )) {
           _fault(
             const L(
               'Refus de priorité (cédez-le-passage)',
@@ -1503,7 +1543,7 @@ class CityCourse extends Course {
       case Control.none:
         final deg = (map.incident[node] ?? const []).length;
         if (deg >= 3 &&
-            traffic.vehicleFromRight(centre, map.arriveDir(t.edge, node))) {
+            traffic.vehicleFromRight(centre, map.arriveDir(t.edge, node), inner: r)) {
           _fault(
             const L(
               'Priorité à droite non respectée',

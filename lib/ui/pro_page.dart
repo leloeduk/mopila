@@ -7,6 +7,8 @@ import '../services/company.dart';
 import 'common.dart';
 import 'courses_page.dart';
 import 'launch.dart';
+import '../services/sound/sound.dart';
+import 'screen_music.dart';
 
 /// Professional driving: taxi, moto-taxi, delivery and transport drivers.
 /// Missions in the 3D city, a dedicated course and a company space where a
@@ -16,7 +18,7 @@ class ProPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return ScreenMusic(MusicTrack.missionSelection, child: Scaffold(
       backgroundColor: const Color(0xFF0B0F1A),
       appBar: AppBar(backgroundColor: const Color(0xFF0B0F1A), title: Text(app.tr('Conduite professionnelle', 'Professional driving'))),
       body: ListenableBuilder(
@@ -71,7 +73,7 @@ class ProPage extends StatelessWidget {
           ],
         ),
       ),
-    );
+    ));
   }
 }
 

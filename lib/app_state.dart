@@ -277,6 +277,9 @@ class SoundSettings {
 
   /// Spoken GPS directions ("turn right in 50 m").
   bool gps = true;
+
+  /// Background music of the menus and the drives (the Mopila pack).
+  bool music = true;
   double volume = 0.8;
 }
 
@@ -342,13 +345,14 @@ class AppState extends ChangeNotifier {
   /// Sound options (engine, road events, voice), shared by every profile.
   final SoundSettings sound = SoundSettings();
 
-  void setSound({bool? on, bool? engine, bool? effects, bool? voice, bool? gps, double? volume}) {
+  void setSound({bool? on, bool? engine, bool? effects, bool? voice, bool? gps, bool? music, double? volume}) {
     final s = sound;
     if (on != null) s.on = on;
     if (engine != null) s.engine = engine;
     if (effects != null) s.effects = effects;
     if (voice != null) s.voice = voice;
     if (gps != null) s.gps = gps;
+    if (music != null) s.music = music;
     if (volume != null) s.volume = volume.clamp(0.0, 1.0);
     final p = _prefs;
     if (p != null) {
@@ -357,6 +361,7 @@ class AppState extends ChangeNotifier {
       p.setBool('snd_fx', s.effects);
       p.setBool('snd_voice', s.voice);
       p.setBool('snd_gps', s.gps);
+      p.setBool('snd_music', s.music);
       p.setDouble('snd_vol', s.volume);
     }
     notifyListeners();
@@ -453,6 +458,7 @@ class AppState extends ChangeNotifier {
         ..effects = p.getBool('snd_fx') ?? true
         ..voice = p.getBool('snd_voice') ?? true
         ..gps = p.getBool('snd_gps') ?? true
+        ..music = p.getBool('snd_music') ?? true
         ..volume = p.getDouble('snd_vol') ?? 0.8;
       // Phones default to fast graphics (no shadows / ambient occlusion).
       highQuality = p.getBool('hq') ??

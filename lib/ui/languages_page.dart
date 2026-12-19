@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../app_state.dart';
 import '../content/local_languages.dart';
 import 'common.dart';
+import '../services/sound/sound.dart';
 
 /// "Apprendre dans ta langue": the road explained in Lingala, Kituba,
 /// Lari, Vili and Téké.
@@ -225,9 +226,11 @@ class _QuizPageState extends State<_QuizPage> {
 
   void _pick(int k) {
     if (_picked != null) return;
+    final ok = _choices[k] == _qs[_i].fr;
+    Sound.instance.clip(ok ? SoundClip.correctAnswer : SoundClip.wrongAnswer);
     setState(() {
       _picked = k;
-      if (_choices[k] == _qs[_i].fr) _right++;
+      if (ok) _right++;
     });
   }
 

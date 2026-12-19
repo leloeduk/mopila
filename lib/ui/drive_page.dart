@@ -23,6 +23,8 @@ import 'sound_settings.dart';
 import '../services/music/music.dart';
 import '../services/agences.dart';
 import '../services/auth.dart';
+import '../services/cloud.dart';
+import '../services/web_env/web_env.dart';
 import '../services/competition.dart';
 import '../services/sound/sound.dart';
 
@@ -48,6 +50,19 @@ class _DrivePageState extends State<DrivePage> {
   StreamSubscription<AccelerometerEvent>? _tiltSub;
   double _tiltSmooth = 0;
 
+  /// The phone's own resting angle (how the learner holds it), taken when
+  /// tilt steering starts or when the gauge is tapped: that is "straight".
+  double? _tiltZero;
+  final List<double> _tiltCal = [];
+
+  /// Which landscape side is up, kept while the phone is nearly flat.
+  double _tiltSide = 1;
+
+  void _recentre() {
+    _tiltZero = null;
+    _tiltCal.clear();
+  }
+
   /// Starts or stops reading the tilt to match the setting.
   void _syncTilt() {
     final want = app.tiltSteer && GameAssets.mobile && !kIsWeb;
@@ -57,16 +72,25 @@ class _DrivePageState extends State<DrivePage> {
           // Held in landscape, gravity lies along the phone's x axis; turning
           // the phone like a wheel moves it toward y. Clockwise = right, on
           // either landscape side.
-          final side = e.x >= 0 ? 1.0 : -1.0;
-          final angle = math.atan2(e.y * side, e.x.abs());
-          // Full lock at about 26 degrees, a small dead zone in the middle.
-          var v = angle / 0.45;
-          v = v.abs() < 0.06 ? 0 : (v - 0.06 * v.sign) / 0.94;
-          _tiltSmooth += (v.clamp(-1.0, 1.0) - _tiltSmooth) * 0.35;
+          if (e.x.abs() > 3) _tiltSide = e.x >= 0 ? 1.0 : -1.0;
+          final angle = math.atan2(e.y * _tiltSide, e.x.abs());
+          // The first moments set "straight" (the average of 8 readings).
+          if (_tiltZero == null) {
+            _tiltCal.add(angle);
+            if (_tiltCal.length < 8) return;
+            _tiltZero = _tiltCal.reduce((a, b) => a + b) / _tiltCal.length;
+          }
+          // Full lock at about 35 degrees from straight, a small dead zone,
+          // and a gentle curve: small tilts steer finely, big ones firmly.
+          var v = ((angle - _tiltZero!) / 0.6).clamp(-1.0, 1.0);
+          v = v.abs() < 0.05 ? 0 : (v - 0.05 * v.sign) / 0.95;
+          v = v.sign * (0.45 * v.abs() + 0.55 * v * v);
+          _tiltSmooth += (v - _tiltSmooth) * 0.25;
           _game.tilt = _tiltSmooth;
         },
         onError: (Object e) => debugPrint('Tilt unavailable: $e'),
       );
+      _recentre();
     } else if (!want && _tiltSub != null) {
       unawaited(_tiltSub!.cancel());
       _tiltSub = null;
@@ -74,9 +98,23 @@ class _DrivePageState extends State<DrivePage> {
     }
   }
 
+  /// The browser dropped the 3D (GPU memory, driver reset): instead of a
+  /// black screen, the player is offered to restart it.
+  bool _gpuLost = false;
+  Timer? _gpuWatch;
+
   @override
   void initState() {
     super.initState();
+    if (kIsWeb) {
+      _gpuWatch = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!isGpuLost || _gpuLost || !mounted) return;
+        _gpuWatch?.cancel();
+        _game.togglePause();
+        unawaited(CloudSync.instance.flush());
+        setState(() => _gpuLost = true);
+      });
+    }
     app.addListener(_syncTilt);
     final q = Uri.base.queryParameters;
     final tod = switch (q['time']) {
@@ -106,6 +144,8 @@ class _DrivePageState extends State<DrivePage> {
   void dispose() {
     // The car radio stops when the player leaves the car.
     unawaited(MusicPlayer.instance.pause());
+    _slowTimer?.cancel();
+    _gpuWatch?.cancel();
     app.removeListener(_syncTilt);
     unawaited(_tiltSub?.cancel());
     _focus.dispose();
@@ -149,6 +189,8 @@ class _DrivePageState extends State<DrivePage> {
       if (!down) g.lookEnd();
     } else if (press && k == LogicalKeyboardKey.keyB) {
       g.recenter();
+    } else if (press && k == LogicalKeyboardKey.keyG) {
+      g.toggleBelt();
     } else if (press && (k == LogicalKeyboardKey.escape || k == LogicalKeyboardKey.keyP)) {
       g.togglePause();
     } else if (press && k == LogicalKeyboardKey.enter) {
@@ -159,28 +201,86 @@ class _DrivePageState extends State<DrivePage> {
     return KeyEventResult.handled;
   }
 
+  /// Starts the same drive again from scratch (after an error or a load
+  /// that never ends).
+  void _retry() => Navigator.of(context).pushReplacement(
+    MaterialPageRoute<void>(builder: (_) => DrivePage(course: widget.course.fresh(), practice: widget.practice)),
+  );
+
+  Widget _loadActions() => Wrap(
+    spacing: 10,
+    runSpacing: 10,
+    alignment: WrapAlignment.center,
+    children: [
+      FilledButton.icon(onPressed: _retry, icon: const Icon(Icons.refresh_rounded), label: Text(app.tr('Réessayer', 'Try again'))),
+      OutlinedButton.icon(
+        onPressed: () => Navigator.of(context).pop(),
+        icon: const Icon(Icons.arrow_back_rounded),
+        label: Text(app.tr('Retour', 'Back')),
+      ),
+    ],
+  );
+
+  /// The load is taking unusually long (a slow phone, a weak connection).
+  bool _slow = false;
+  Timer? _slowTimer;
+
   @override
   Widget build(BuildContext context) {
     if (_error != null) {
       return Scaffold(
-        appBar: AppBar(),
-        body: Center(child: Text('${app.tr('Erreur de chargement', 'Loading error')} :\n$_error')),
+        backgroundColor: const Color(0xFF0B0F1A),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const MopilaLogo(size: 72),
+                const SizedBox(height: 16),
+                Text(app.tr('La scène 3D n\'a pas pu se charger.', 'The 3D scene could not load.'),
+                    textAlign: TextAlign.center, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 6),
+                Text('$_error', textAlign: TextAlign.center, maxLines: 3, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white38, fontSize: 12)),
+                const SizedBox(height: 18),
+                _loadActions(),
+              ],
+            ),
+          ),
+        ),
       );
     }
     if (_game.phase == DrivePhase.loading) {
+      _slowTimer ??= Timer(const Duration(seconds: 45), () {
+        if (mounted) setState(() => _slow = true);
+      });
       return Scaffold(
         backgroundColor: const Color(0xFF0B0F1A),
         body: Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              CountryFlag(app.country, width: 60),
-              const SizedBox(height: 16),
-              Text(app.t(widget.course.title), style: const TextStyle(fontSize: 20)),
+              const MopilaLogo(size: 84),
+              const SizedBox(height: 14),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CountryFlag(app.country, width: 28),
+                  const SizedBox(width: 8),
+                  Flexible(child: Text(app.t(widget.course.title), style: const TextStyle(fontSize: 20))),
+                ],
+              ),
               const SizedBox(height: 16),
               const CircularProgressIndicator(),
               const SizedBox(height: 10),
               Text(app.tr('Préparation de la scène 3D…', 'Building the 3D scene…'), style: const TextStyle(color: Colors.white54)),
+              if (_slow) ...[
+                const SizedBox(height: 18),
+                Text(app.tr('C\'est plus long que d\'habitude.', 'This is taking longer than usual.'),
+                    style: const TextStyle(color: Colors.white70)),
+                const SizedBox(height: 10),
+                _loadActions(),
+              ],
             ],
           ),
         ),
@@ -226,6 +326,7 @@ class _DrivePageState extends State<DrivePage> {
                   ),
                 ),
                 ListenableBuilder(listenable: Listenable.merge([_game, app]), builder: (context, _) => _overlay()),
+                if (_gpuLost) const Positioned.fill(child: _GpuLostNotice()),
               ],
             ),
           ),
@@ -288,7 +389,7 @@ class _DrivePageState extends State<DrivePage> {
           fit: StackFit.expand,
           children: [
             _Hud(game: g, course: c),
-            if (_touch || kIsWeb) Opacity(opacity: _touch ? 1 : 0.55, child: _TouchControls(game: g)),
+            if (_touch || kIsWeb) Opacity(opacity: _touch ? 1 : 0.55, child: _TouchControls(game: g, onRecentre: _recentre)),
             if (g.nearAd case final ad?)
               Align(
                 alignment: const Alignment(0.97, -0.5),
@@ -404,10 +505,10 @@ class _KeysHelp extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Text(
     app.tr(
-      '↑ accélérer · ↓/Espace freiner · ← → tourner · R marche arrière\n'
+      '↑ accélérer · ↓/Espace freiner · ← → tourner · R marche arrière · G ceinture\n'
           'J / L clignotant gauche / droit · K warnings · H klaxon · M musique · Échap pause\n'
           'C caméra · I vue intérieure (chauffeur) · glisser la souris ou le doigt : tourner la vue à 360° · B recentrer',
-      '↑ accelerate · ↓/Space brake · ← → steer · R reverse\n'
+      '↑ accelerate · ↓/Space brake · ← → steer · R reverse · G seat belt\n'
           'J / L left / right indicator · K hazards · H horn · M music · Esc pause\n'
           'C camera · I driver view · drag mouse or finger: look around 360° · B recentre',
     ),
@@ -559,18 +660,18 @@ class _Hud extends StatelessWidget {
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (!compact) ...[
-                        ListenableBuilder(
-                          listenable: MusicPlayer.instance,
-                          builder: (context, _) => _RoundButton(
-                            MusicPlayer.instance.playing ? Icons.music_note : Icons.music_off_outlined,
-                            app.tr('Musique (M)', 'Music (M)'),
-                            () => showMusicSheet(context),
-                            size: btn,
-                          ),
+                      // The music (the game's or the player's own songs),
+                      // on phones too.
+                      ListenableBuilder(
+                        listenable: Listenable.merge([MusicPlayer.instance, app]),
+                        builder: (context, _) => _RoundButton(
+                          MusicPlayer.instance.playing || (app.sound.on && app.sound.music) ? Icons.music_note : Icons.music_off_outlined,
+                          app.tr('Musique (M)', 'Music (M)'),
+                          () => showMusicSheet(context),
+                          size: btn,
                         ),
-                        const SizedBox(width: 6),
-                      ],
+                      ),
+                      const SizedBox(width: 6),
                       if (g.lookingAround) ...[
                         _RoundButton(Icons.center_focus_strong, app.tr('Recentrer la vue (B)', 'Recentre the view (B)'), g.recenter, size: btn),
                         const SizedBox(width: 6),
@@ -614,6 +715,37 @@ class _Hud extends StatelessWidget {
                 ],
               ),
             ),
+            // The last 30 seconds of a timed drive, counted down big.
+            if (g.countdown != null)
+              Align(
+                alignment: const Alignment(0, -0.5),
+                child: IgnorePointer(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: const Color(0x99000000),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: g.countdown! <= 10 ? Colors.redAccent : Colors.amber, width: 2),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.timer_rounded, color: g.countdown! <= 10 ? Colors.redAccent : Colors.amber, size: compact ? 22 : 28),
+                        const SizedBox(width: 8),
+                        Text(
+                          '${g.countdown}',
+                          style: TextStyle(
+                            fontSize: compact ? 30 : 40,
+                            fontWeight: FontWeight.w900,
+                            color: g.countdown! <= 10 ? Colors.redAccent : Colors.white,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             // Bottom centre: street, speed, limit, gear and indicators. The
             // arrows, the gear and the speed are buttons too (indicators,
             // reverse, horn), so the screen keeps few controls.
@@ -656,6 +788,27 @@ class _Hud extends StatelessWidget {
                               child: Text(
                                 g.reverse ? 'R' : 'D',
                                 style: TextStyle(fontSize: compact ? 17 : 21, fontWeight: FontWeight.w900, color: g.reverse ? Colors.black : Colors.white),
+                              ),
+                            ),
+                          ),
+                          _Press(
+                            onTap: g.toggleBelt,
+                            child: Tooltip(
+                              message: app.tr('Ceinture (G)', 'Seat belt (G)'),
+                              child: Container(
+                                width: compact ? 32 : 38,
+                                height: compact ? 32 : 38,
+                                margin: const EdgeInsets.only(left: 6),
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: g.belted ? Colors.white10 : (blink ? Colors.redAccent : const Color(0x66FF5252)),
+                                  borderRadius: BorderRadius.circular(9),
+                                ),
+                                child: Icon(
+                                  Icons.airline_seat_recline_normal_rounded,
+                                  size: compact ? 19 : 23,
+                                  color: g.belted ? Colors.greenAccent : Colors.white,
+                                ),
                               ),
                             ),
                           ),
@@ -1130,45 +1283,71 @@ class _MapPainter extends CustomPainter {
 // ------------------------------------------------------------------ touch
 
 class _TouchControls extends StatelessWidget {
-  const _TouchControls({required this.game});
+  const _TouchControls({required this.game, this.onRecentre});
   final DriveGame game;
+
+  /// Tilt steering: takes the phone's current angle as "straight".
+  final VoidCallback? onRecentre;
 
   @override
   Widget build(BuildContext context) {
     final g = game;
     final size = MediaQuery.sizeOf(context);
     // Small enough to leave the road visible, big enough for a thumb.
-    final k = (size.shortestSide / 430).clamp(0.72, 1.0);
+    // ...and narrower still when the screen is too narrow for the whole row
+    // (about 380 px of buttons at full size).
+    final k = math.min((size.shortestSide / 430).clamp(0.72, 1.0), (size.width - 40) / 390);
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(10, 10, 10, 8),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            // Left thumb: steering (buttons, or the phone's tilt).
-            if (app.tiltSteer && !kIsWeb)
-              _TiltGauge(game: g, size: 70 * k)
-            else ...[
-              _HoldButton(icon: Icons.chevron_left_rounded, size: Size(70 * k, 70 * k), onChange: (v) => g.left = v),
-              SizedBox(width: 10 * k),
-              _HoldButton(icon: Icons.chevron_right_rounded, size: Size(70 * k, 70 * k), onChange: (v) => g.right = v),
-            ],
-            SizedBox(width: 8 * k),
-            // Switch between the arrows and steering by tilting the phone.
-            if (!kIsWeb)
-              _Press(
-                onTap: app.toggleTilt,
-                child: Container(
-                  width: 40 * k,
-                  height: 40 * k,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: app.tiltSteer ? const Color(0x664FC3F7) : const Color(0x33000000),
-                    border: Border.all(color: Colors.white.withValues(alpha: .3)),
+            // Left thumb: steering (buttons, or the phone's tilt), with the
+            // switch between the two just above, so the row never overflows.
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (!kIsWeb) ...[
+                  _Press(
+                    onTap: app.toggleTilt,
+                    child: Container(
+                      height: 34 * k,
+                      padding: EdgeInsets.symmetric(horizontal: 10 * k),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(17 * k),
+                        color: app.tiltSteer ? const Color(0x664FC3F7) : const Color(0x33000000),
+                        border: Border.all(color: Colors.white.withValues(alpha: .3)),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.screen_rotation_rounded, size: 17 * k, color: Colors.white.withValues(alpha: .85)),
+                          SizedBox(width: 5 * k),
+                          Text(
+                            app.tiltSteer ? app.tr('Flèches', 'Arrows') : app.tr('Inclinaison', 'Tilt'),
+                            style: TextStyle(color: Colors.white.withValues(alpha: .85), fontSize: 11.5 * k, fontWeight: FontWeight.w800),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
-                  child: Icon(Icons.screen_rotation_rounded, size: 20 * k, color: Colors.white.withValues(alpha: .85)),
-                ),
-              ),
+                  SizedBox(height: 8 * k),
+                ],
+                if (app.tiltSteer && !kIsWeb)
+                  _TiltGauge(game: g, size: 70 * k, onTap: onRecentre)
+                else
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _HoldButton(icon: Icons.chevron_left_rounded, size: Size(70 * k, 70 * k), onChange: (v) => g.left = v),
+                      SizedBox(width: 10 * k),
+                      _HoldButton(icon: Icons.chevron_right_rounded, size: Size(70 * k, 70 * k), onChange: (v) => g.right = v),
+                    ],
+                  ),
+              ],
+            ),
             const Spacer(),
             // The horn, big and round, within reach of the right thumb.
             _HornButton(game: g, size: 58 * k),
@@ -1198,12 +1377,17 @@ class _TouchControls extends StatelessWidget {
 
 /// Steering by tilt: a small wheel that turns with the phone.
 class _TiltGauge extends StatelessWidget {
-  const _TiltGauge({required this.game, required this.size});
+  const _TiltGauge({required this.game, required this.size, this.onTap});
   final DriveGame game;
   final double size;
 
+  /// Tap: the current angle becomes "straight".
+  final VoidCallback? onTap;
+
   @override
-  Widget build(BuildContext context) => Container(
+  Widget build(BuildContext context) => GestureDetector(
+    onTap: onTap,
+    child: Container(
     width: size * 1.6,
     height: size,
     alignment: Alignment.center,
@@ -1216,6 +1400,7 @@ class _TiltGauge extends StatelessWidget {
       angle: (game.tilt ?? 0) * 0.9,
       child: Icon(Icons.trip_origin_rounded, size: size * 0.7, color: Colors.white.withValues(alpha: .75)),
     ),
+  ),
   );
 }
 
@@ -1377,4 +1562,42 @@ class _AdButton extends StatelessWidget {
       ),
     );
   }
+}
+
+
+/// Shown when the browser has taken the 3D back: the progress is saved,
+/// one tap reloads the game.
+class _GpuLostNotice extends StatelessWidget {
+  const _GpuLostNotice();
+
+  @override
+  Widget build(BuildContext context) => ColoredBox(
+    color: const Color(0xF00B0F1A),
+    child: Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.refresh_rounded, size: 48, color: Colors.amber),
+            const SizedBox(height: 12),
+            Text(
+              app.tr(
+                'L\'affichage 3D a été interrompu par le navigateur (mémoire du téléphone ou de l\'ordinateur). Ta progression est sauvegardée.',
+                'The browser interrupted the 3D view (device memory). Your progress is saved.',
+              ),
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 15, height: 1.35),
+            ),
+            const SizedBox(height: 18),
+            FilledButton.icon(
+              onPressed: reloadPage,
+              icon: const Icon(Icons.play_arrow_rounded),
+              label: Text(app.tr('Relancer la 3D', 'Restart the 3D')),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 }

@@ -3,6 +3,7 @@ import 'package:flutter_scene/scene.dart';
 import 'package:vector_math/vector_math.dart' as vm;
 
 import '../game/builders.dart';
+import 'gpu_queue.dart';
 
 /// Realistic models generated with Hyper3D Rodin (Higgsfield) for Pointe-Noire:
 /// the blue-and-white taxi, the "foula-foula" minibus and the CFCO station.
@@ -73,7 +74,8 @@ class GlbModels {
   static Future<void> load() => _loading ??= _load();
 
   static Future<void> _load() async {
-    // All downloads at once: on a mobile network the waits add up otherwise.
+    // Asked all at once (on the web the downloads overlap); on phones the
+    // texture uploads still run one by one (GpuQueue).
     final m = 'assets/models/';
     final fits = LandmarkFit.all;
     final got = await Future.wait([
@@ -187,7 +189,7 @@ class GlbModels {
 
   static Future<Node?> _try(String path) async {
     try {
-      return await loadScene(path);
+      return await GpuQueue.run(() => loadScene(path));
     } catch (e) {
       debugPrint('Optional model $path not loaded: $e');
       return null;

@@ -206,8 +206,11 @@ class _Paint extends StatelessWidget {
       child: InkWell(
         customBorder: const CircleBorder(),
         onTap: locked
-            ? () => ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(app.tr('Peinture réservée aux comptes Pro.', 'Paint for Pro accounts.'))))
+            ? () {
+                Sound.instance.refuse();
+                ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text(app.tr('Peinture réservée aux comptes Pro.', 'Paint for Pro accounts.'))));
+              }
             : () {
                 Sound.instance.ui(Sfx.select);
                 app.setVehicle(color: index);

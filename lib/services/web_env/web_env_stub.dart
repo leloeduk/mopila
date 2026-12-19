@@ -1,3 +1,10 @@
+bool get isGpuLost => false;
+void reloadPage() {}
+bool get isMobileWeb => false;
+bool get isAndroidWeb => false;
+bool get isInAppBrowser => false;
+void openInChrome() {}
+
 /// True when the app runs as an installed PWA (home-screen app).
 bool get isStandalonePwa => false;
 

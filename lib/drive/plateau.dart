@@ -256,6 +256,11 @@ class PlateauCourse extends Course {
   }
 
   @override
+  double? get timeLeft => _next >= 0 || _endTimer >= 0 || current >= ex.length || ex[current].success != null
+      ? null
+      : exTimeLimit - _exTime;
+
+  @override
   void start(DriveGame g) {
     current = 0;
     _startExercise();

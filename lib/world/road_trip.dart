@@ -266,6 +266,12 @@ class _TripBuilder {
   int get roadLimit => leg.corridor.country.roadLimit;
 
   bool inTown(double s) => s < TripLeg._town || s > total - TripLeg._town;
+
+  /// Width of the national road (final: the map does not widen it). One
+  /// wide lane each way with a broad shoulder, so a vehicle can pass
+  /// another one (and a coach can pass a lorry) with room to spare.
+  static const roadWidth = 15.0, townWidth = 16.0;
+  double halfAt(double s) => (inTown(s) ? townWidth : roadWidth) / 2;
   bool inVillage(double s) => settlements.any((v) => (s - v.$1).abs() < v.$2);
 
   List<(double, double)> _makeSettlements() {
@@ -346,6 +352,47 @@ class _TripBuilder {
     return h * k * mountain * village * valley;
   }
 
+  /// Steepest grade of the road: about 10 % in the Mayombe, 7 % elsewhere
+  /// (real national roads; a loaded coach still climbs them in a low gear).
+  double get maxGrade => leg.isMayombe ? 0.10 : 0.07;
+
+  static const _elevStep = 10.0;
+
+  /// The road's heights every 10 m, drivable: [elevation] lowered wherever
+  /// it climbs or falls faster than [maxGrade] (the hills keep their shape,
+  /// their too-steep flanks are cut), then eased so a climb rounds into a
+  /// descent instead of folding (vertical curves, as on a real road).
+  late final List<double> profile = () {
+    final n = (total / _elevStep).floor() + 1;
+    final h = [for (var i = 0; i < n; i++) elevation(i * _elevStep)];
+    final rise = maxGrade * _elevStep;
+    // Lower envelope with slope <= maxGrade (never above the raw profile,
+    // so the flat towns stay at 0).
+    for (var i = 1; i < n; i++) {
+      h[i] = math.min(h[i], h[i - 1] + rise);
+    }
+    for (var i = n - 2; i >= 0; i--) {
+      h[i] = math.min(h[i], h[i + 1] + rise);
+    }
+    // Moving averages over +-20 m, three times: smooth curves, and the
+    // grade limit still holds (an average of limited slopes is limited).
+    for (var pass = 0; pass < 3; pass++) {
+      final src = List<double>.of(h);
+      for (var i = 0; i < n; i++) {
+        var sum = 0.0, k = 0;
+        for (var j = math.max(0, i - 2); j <= math.min(n - 1, i + 2); j++) {
+          sum += src[j];
+          k++;
+        }
+        h[i] = sum / k;
+      }
+    }
+    for (var i = 0; i < n; i++) {
+      if (inTown(i * _elevStep)) h[i] = 0;
+    }
+    return h;
+  }();
+
   vm.Vector2 at(double s) => dir * s + perp * _offset(s);
 
   vm.Vector2 tangent(double s) => (at(s + 2) - at(s - 2)).normalized();
@@ -400,7 +447,7 @@ class _TripBuilder {
         final kind = r.nextDouble() < 0.35 ? 2 : (r.nextBool() ? 1 : -1);
         final at = fromEnd ? total - s : s;
         // Not across a coach yard.
-        if (!_yards(leg, total).any((y) => (at - y.s).abs() < 32 || (at - y.joinS).abs() < 20)) {
+        if (!_yards(leg, total).any((y) => (at - (y.s + 18)).abs() < 52 || (at - y.joinS).abs() < 20)) {
           side[at] = fromEnd && kind != 2 ? -kind : kind;
         }
         s += 75 + r.nextDouble() * 60;
@@ -443,14 +490,14 @@ class _TripBuilder {
       }
       final mid = (s0 + s1) / 2;
       final limit = inTown(mid) || inVillage(mid) ? townLimit : roadLimit;
-      edge(nodeAt[s0]!, nodeAt[s1]!, inner, inTown(mid) ? 11 : 9, 4, 0, limit);
+      edge(nodeAt[s0]!, nodeAt[s1]!, inner, inTown(mid) ? townWidth : roadWidth, 4, 0, limit);
     }
 
     // Each coach company's yard: a parking lot by the road, its station
     // building behind it and a short lane between the lot and the road. The
     // coach leaves its own company's yard at the start of the leg and, at the
     // end, turns into the same company's yard to park.
-    const roadHalf = 5.3;
+    const roadHalf = townWidth / 2;
     for (final y in _yards(leg, total)) {
       final t = tangent(y.s), n = vm.Vector2(t.y, -t.x) * y.side.toDouble();
       final c = at(y.s) + n * (roadHalf + 14);
@@ -466,7 +513,7 @@ class _TripBuilder {
       names.add(y.lane);
       final yard = node(c);
       final mid = at((y.s + y.joinS) / 2) + n * (roadHalf + 5);
-      edge(yard, nodeAt[y.joinS]!, [mid], 7, 1, names.length - 1, 20);
+      edge(yard, nodeAt[y.joinS]!, [mid], 8, 1, names.length - 1, 20);
     }
 
     // ---- Side streets (stop sign where they meet the national road).
@@ -481,7 +528,7 @@ class _TripBuilder {
         final len = 80 + rng.nextDouble() * 60;
         final end = node(at(s) + normal * (len * sgn));
         final mid = at(s) + normal * (len * sgn * 0.5);
-        edge(n, end, [mid], 6.5, 1, street, 30);
+        edge(n, end, [mid], 7.5, 1, street, 30);
         final k = edges.length - 1;
         if (!crossing) stops.add([k, n]);
         if (!leg.isMayombe && (inTown(s) || inVillage(s))) {
@@ -565,7 +612,9 @@ class _TripBuilder {
         final t0 = tangent(s), t1 = tangent(s1);
         final n0 = vm.Vector2(t0.y, -t0.x) * sgn.toDouble(),
             n1 = vm.Vector2(t1.y, -t1.x) * sgn.toDouble();
-        final near = kind == 'lot' ? 7.0 : 6.5;
+        // From the road's edge outward: the grass used to start 6.5 m from
+        // the centre, on the asphalt itself, and hid the outer lanes.
+        final near = math.max(halfAt(s), halfAt(s1)) + 0.4;
         // The hillsides (relief.dart) cover the rest.
         final far = kind == 'lot' ? 30.0 : 60.0;
         final ring = [
@@ -607,11 +656,14 @@ class _TripBuilder {
         _dm(p.y),
       ]);
     }
-    // The station buildings, set back behind their yard, entrance toward
-    // the road (city_world.dart places the company's model on each).
+    // The station buildings stand beside their yard, on the side the lane
+    // turns toward, entrance toward the road: the coach pulls out past its
+    // station at the start, and sees it ahead before turning in at the end
+    // (city_world.dart places the company's model on each). Behind the yard
+    // they stood behind the chase camera, out of sight.
     for (final y in _yards(leg, total)) {
       final t = tangent(y.s), n = vm.Vector2(t.y, -t.x) * y.side.toDouble();
-      final p = at(y.s) + n * (roadHalf + 14 + 9 + 15);
+      final p = at(y.s) + n * (roadHalf + 14 + 6) + t * 36;
       pois.add([y.station, 'bus_station', _dm(p.x), _dm(p.y)]);
     }
     final river = leg.river;
@@ -675,6 +727,7 @@ class _TripBuilder {
     return {
       'name': '${leg.from.name} → ${leg.to.name}',
       'attribution': 'Mopila',
+      'trip': true,
       'origin': [leg.from.lat, leg.from.lon],
       'bounds': [_dm(x0 - 60), _dm(z0 - 60), _dm(x1 + 60), _dm(z1 + 60)],
       'nodes': [
@@ -694,7 +747,11 @@ class _TripBuilder {
       'pois': pois,
       // Road height every 10 m: x, z, height (decimetres).
       'elev': [
-        for (var s = 0.0; s <= total; s += 10) ...[_dm(at(s).x), _dm(at(s).y), _dm(elevation(s))],
+        for (var i = 0; i < profile.length; i++) ...[
+          _dm(at(i * _elevStep).x),
+          _dm(at(i * _elevStep).y),
+          _dm(profile[i]),
+        ],
       ],
     };
   }
@@ -772,7 +829,7 @@ class _TripBuilder {
 
   /// No roadside houses on a coach yard, its station or a toll plaza.
   bool _nearAgency(double s) =>
-      _yards(leg, total).any((y) => (s - y.s).abs() < 45) ||
+      _yards(leg, total).any((y) => (s - (y.s + 20)).abs() < 52) ||
       [
         TripLeg._town + TripLeg.tollPastLimit,
         total - TripLeg._town - TripLeg.tollPastLimit,
@@ -867,7 +924,7 @@ class _TripBuilder {
       final n = vm.Vector2(t.y, -t.x);
       final sgn = rng.nextBool() ? 1 : -1;
       final dist =
-          (town ? 9.0 : 12.5) +
+          halfAt(s) + (town ? 2.5 : 5.0) +
           math.pow(rng.nextDouble(), forest ? 1.2 : 0.8) * (forest ? 120 : 160);
       final p = at(s) + n * (dist * sgn);
       if (_obstacles.any((o) => (o - p).length2 < 120)) continue;

@@ -8,6 +8,8 @@ import '../drive/city_map.dart';
 import '../drive/drive_game.dart';
 import 'city_map_view.dart';
 import 'common.dart';
+import '../services/sound/sound.dart';
+import 'screen_music.dart';
 import 'launch.dart' show poiStyle;
 
 /// Opens the big map during a drive. The drive pauses while it is open.
@@ -82,7 +84,7 @@ class _DriveMapPageState extends State<DriveMapPage> {
   Widget build(BuildContext context) {
     final c = widget.course;
     final left = c.routeLeft;
-    return Scaffold(
+    return ScreenMusic(MusicTrack.navigation, child: Scaffold(
       backgroundColor: const Color(0xFF1A1F27),
       appBar: AppBar(
         title: Text(app.tr('Carte — ${c.placeName}', 'Map — ${c.placeName}'), overflow: TextOverflow.ellipsis),
@@ -135,7 +137,7 @@ class _DriveMapPageState extends State<DriveMapPage> {
           );
         },
       ),
-    );
+    ));
   }
 
   Widget _panel(double left) {

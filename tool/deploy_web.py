@@ -40,6 +40,11 @@ def precache_list():
             rel = os.path.relpath(path, WEB).replace(os.sep, "/")
             if f.startswith(".") or f.endswith(SKIP_EXT) or f in SKIP_NAMES or "/assets/city/" in "/" + rel:
                 continue
+            # The music (about 14 MB) and the 31-second countdown stream
+            # when played, and are cached then; the short effects are
+            # precached so alerts sound at once.
+            if "/assets/audio/music/" in "/" + rel or f == "countdown.wav":
+                continue
             if f.endswith(".png") and "packages/flutter_scene/assets" in rel:
                 continue
             out.append(rel)
@@ -62,7 +67,7 @@ def main():
         run(["flutter", "build", "web", "--release"])
     stamp()
     if "--dry" not in args:
-        run(["firebase", "deploy", "--only", "hosting,firestore:rules", "--project", "mopila-fd7a6"])
+        run(["firebase", "deploy", "--only", "hosting,firestore:rules,firestore:indexes", "--project", "mopila-fd7a6"])
 
 
 if __name__ == "__main__":

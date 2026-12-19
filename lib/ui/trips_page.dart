@@ -4,6 +4,8 @@ import '../world/regions.dart';
 import '../world/road_trip.dart';
 import 'common.dart';
 import 'launch.dart';
+import '../services/sound/sound.dart';
+import 'screen_music.dart';
 
 /// National roads of both Congos, driven leg by leg (town to town).
 class TripsPage extends StatelessWidget {
@@ -15,7 +17,7 @@ class TripsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final list = [...corridors]..sort((a, b) => (a.id == focus ? 0 : 1).compareTo(b.id == focus ? 0 : 1));
-    return Scaffold(
+    return ScreenMusic(MusicTrack.missionSelection, child: Scaffold(
       backgroundColor: const Color(0xFF0B0F1A),
       appBar: AppBar(backgroundColor: const Color(0xFF0B0F1A), title: Text(app.tr('Voyager : routes nationales', 'Road trips'))),
       body: ListenableBuilder(
@@ -37,7 +39,7 @@ class TripsPage extends StatelessWidget {
           ],
         ),
       ),
-    );
+    ));
   }
 }
 

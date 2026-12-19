@@ -59,6 +59,7 @@ class Competition {
     app.profile.stats['comp_best_$week'] = score > app.profile.stat('comp_best_$week') ? score : app.profile.stat('comp_best_$week');
     app.event('comp_$week', pts);
     if (!canPlay || pts <= 0 && !passed) return pts;
+    _cache.removeWhere((k, _) => k.startsWith('$week/'));
     final c = app.city;
     final name = app.profile.name.isNotEmpty ? app.profile.name : (_auth.user?.displayName ?? 'Élève');
     _db.collection('competition').doc(week).collection('players').doc(_auth.user!.uid).set({
@@ -77,7 +78,21 @@ class Competition {
   }
 
   /// Ranking of [week], best first.
+  /// Kept two minutes (a closed week for good): reopening the page costs no
+  /// reads.
+  final Map<String, (DateTime, List<Competitor>)> _cache = {};
+
   Future<List<Competitor>> ranking(String week, {int limit = 100}) async {
+    final key = '$week/$limit';
+    final c = _cache[key];
+    final ttl = week == thisWeek ? const Duration(minutes: 2) : const Duration(hours: 12);
+    if (c != null && DateTime.now().difference(c.$1) < ttl) return c.$2;
+    final r = await _ranking(week, limit);
+    _cache[key] = (DateTime.now(), r);
+    return r;
+  }
+
+  Future<List<Competitor>> _ranking(String week, int limit) async {
     final q = await _db
         .collection('competition')
         .doc(week)

@@ -1,11 +1,15 @@
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/painting.dart';
+
+import '../game/builders.dart' show GameAssets;
 import 'package:flutter_scene/scene.dart';
 import 'package:vector_math/vector_math.dart' as vm;
 
 import '../ui/launch.dart' show poiStyle;
 import 'mesh_acc.dart';
+import 'gpu_queue.dart';
 
 /// A drawn name: its plate geometry (UVs pointing into an atlas page) and
 /// the page's material.
@@ -19,6 +23,15 @@ typedef Label = ({PhysicallyBasedMaterial mat, MeshGeometry geo});
 /// whole drive.
 class LabelTextures {
   final Map<String, Label> _done = {};
+
+  /// The keys drawn on each atlas page, oldest first. A page is 1024² (about
+  /// 5 MB of GPU memory with its mipmaps): past [_maxPages] the oldest one
+  /// is forgotten, so a long drive across the city does not fill the GPU
+  /// (the browser then drops the 3D: black screen; old phones close the
+  /// app). Plates already in the city keep their page until their tile is
+  /// unloaded; a name needed again is simply drawn again.
+  final List<(PhysicallyBasedMaterial, List<String>)> _pages = [];
+  static final int _maxPages = kIsWeb || GameAssets.mobile ? 6 : 14;
 
   static const _page = 1024, _cellW = 512.0, _gutter = 5.0;
 
@@ -39,6 +52,7 @@ class LabelTextures {
         if (!_done.containsKey(k)) k,
     ];
     var i = 0;
+    final fresh = <PhysicallyBasedMaterial>{};
     while (i < todo.length) {
       final rec = ui.PictureRecorder();
       final c = Canvas(rec);
@@ -69,10 +83,23 @@ class LabelTextures {
         cells.add((k, r, street));
         i++;
       }
-      final img = await rec.endRecording().toImage(_page, _page);
-      final tex = await Texture2D.fromImage(img);
-      img.dispose();
+      final pic = rec.endRecording();
+      final tex = await GpuQueue.run(() async {
+        final img = await pic.toImage(_page, _page);
+        final t = await Texture2D.fromImage(img);
+        img.dispose();
+        return t;
+      });
+      pic.dispose();
       final mat = _material(tex);
+      fresh.add(mat);
+      _pages.add((mat, [for (final c in cells) c.$1]));
+      while (_pages.length > _maxPages && !fresh.contains(_pages.first.$1)) {
+        final (old, keys) = _pages.removeAt(0);
+        for (final k in keys) {
+          if (identical(_done[k]?.mat, old)) _done.remove(k);
+        }
+      }
       for (final (k, r, street) in cells) {
         final (w, h) = street ? streetSize : placeSize;
         _done[k] = (

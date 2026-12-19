@@ -18,9 +18,13 @@ class _Agence {
     required this.poi,
     required this.pos,
     required this.color,
+    required this.agency,
   });
 
   final String brand, city, cityId, line;
+
+  /// The company's bus you drive there ('ocean' or 'nzoko').
+  final String agency;
 
   /// Name of the place on the city map, as OpenStreetMap has it.
   final String poi;
@@ -29,26 +33,28 @@ class _Agence {
 }
 
 /// The agences of the two coach companies. Ocean du Nord's agency in
-/// Pointe-Noire is OSM node 5558733323; its Brazzaville cars stop at the bus
+/// Pointe-Noire is OSM node 5558733323; its Brazzaville buses stop at the bus
 /// station by the CFCO railway station (the only one the map knows).
 final _agences = <_Agence>[
   _Agence(
     brand: 'Ocean du Nord',
     city: 'Pointe-Noire',
     cityId: 'pointe_noire',
-    line: 'Gare routière : départ et arrivée des cars pour Brazzaville.',
+    line: 'Gare routière : départ et arrivée des bus pour Brazzaville.',
     poi: 'Agence océan du nord',
     pos: vm.Vector2(2699.8, -1024.3),
     color: Color(0xFF2D9A5B),
+    agency: 'ocean',
   ),
   _Agence(
     brand: 'Ocean du Nord',
     city: 'Brazzaville',
     cityId: 'brazzaville',
-    line: 'Arrêt des cars, à côté de la gare CFCO.',
+    line: 'Arrêt des bus, à côté de la gare CFCO.',
     poi: 'Gare CFCO',
     pos: vm.Vector2(474.2, -215.2),
     color: Color(0xFF2D9A5B),
+    agency: 'ocean',
   ),
 ];
 
@@ -63,11 +69,13 @@ List<_Agence> _placed() => [
       poi: p.brand.label,
       pos: p.at,
       color: Color(p.brand.color),
+      agency: p.brand.name,
     ),
 ];
 
 /// The companies' stations, each with a button that drives you to the front
-/// of the building: the car starts on the street a few hundred metres away,
+/// of the building at the wheel of the company's bus: it starts on the
+/// street a few hundred metres away,
 /// in free driving.
 class AgencesPage extends StatelessWidget {
   const AgencesPage({super.key});
@@ -157,6 +165,9 @@ class _AgenceCard extends StatelessWidget {
         destination: agence.poi,
         destPos: agence.pos,
         startPos: start,
+        // You arrive at a coach station at the wheel of the company's bus.
+        vehicleKind: 'bus',
+        busAgency: agence.agency,
       ),
     );
   }

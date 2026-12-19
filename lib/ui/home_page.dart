@@ -7,7 +7,6 @@ import '../drive/city_exam.dart';
 import '../drive/plateau.dart';
 import 'city_art.dart';
 import 'city_plan_page.dart';
-import 'agences_page.dart';
 import 'ads_page.dart';
 import 'garage_page.dart';
 import 'languages_page.dart';
@@ -24,6 +23,8 @@ import 'launch.dart';
 import 'pro_page.dart';
 import 'trips_page.dart';
 import 'world_map_page.dart';
+import '../services/sound/sound.dart';
+import 'screen_music.dart';
 import '../world/regions.dart' show corridors;
 
 class HomePage extends StatelessWidget {
@@ -134,7 +135,7 @@ class HomePage extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) => ScreenMusic(MusicTrack.mainMenu, theme: true, child: ListenableBuilder(
     listenable: app,
     builder: (context, _) {
       final done = Stage.values.where((s) => app.passed[s]!).length;
@@ -192,15 +193,20 @@ class HomePage extends StatelessWidget {
                       locked: !app.licensed,
                       current: false,
                       label: app.tr('Permis', 'Licence'),
-                      onTap: () => app.licensed
-                          ? Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const LicencePage()))
-                          : (ScaffoldMessenger.of(context)
-                            ..hideCurrentSnackBar()
-                            ..showSnackBar(SnackBar(
-                              behavior: SnackBarBehavior.floating,
-                              content: Text(app.tr('Valide le code, le plateau puis l\'examen pour recevoir ton permis.',
-                                  'Pass the theory, the yard and the road test to get your licence.')),
-                            ))),
+                      onTap: () {
+                        if (app.licensed) {
+                          Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const LicencePage()));
+                          return;
+                        }
+                        Sound.instance.refuse();
+                        ScaffoldMessenger.of(context)
+                          ..hideCurrentSnackBar()
+                          ..showSnackBar(SnackBar(
+                            behavior: SnackBarBehavior.floating,
+                            content: Text(app.tr('Valide le code, le plateau puis l\'examen pour recevoir ton permis.',
+                                'Pass the theory, the yard and the road test to get your licence.')),
+                          ));
+                      },
                     ),
                   ),
                   const SizedBox(height: 20),
@@ -259,13 +265,6 @@ class HomePage extends StatelessWidget {
                         app.tr('Plan & itinéraire', 'Plan & route'),
                         app.tr('Trace ton trajet à ${app.city.name}', 'Trace your route in ${app.city.name}'),
                         () => _go(context, CityPlanPage(city: app.city)),
-                      ),
-                      (
-                        Icons.directions_bus_rounded,
-                        const Color(0xFF2D9A5B),
-                        app.tr('Agences de bus', 'Bus agencies'),
-                        app.tr('Ocean du Nord, Nzoko', 'Ocean du Nord, Nzoko'),
-                        () => _go(context, const AgencesPage()),
                       ),
                       (
                         Icons.public,
@@ -338,7 +337,7 @@ class HomePage extends StatelessWidget {
         ),
       );
     },
-  );
+  ));
 }
 
 
@@ -354,16 +353,32 @@ class _TopBar extends StatelessWidget {
       children: [
         Row(
           children: [
-            GestureDetector(onTap: onMap, child: CountryFlag(app.country, width: 40)),
-            const Spacer(),
-            _Stat(glyph('🔥', size: 26, dim: app.streak == 0), '${app.streak}', Duo.orange, profile),
-            const SizedBox(width: 6),
-            _Stat(glyph('⭐', size: 24), '${app.xp}', Duo.yellow, profile),
-            const SizedBox(width: 6),
-            _Stat(const Icon(Icons.emoji_events_outlined, color: Duo.yellow, size: 26), '', Duo.yellow,
-                () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const CompetitionPage()))),
-            const SizedBox(width: 6),
-            const LangSwitch(),
+            const MopilaLogo(size: 34),
+            const SizedBox(width: 8),
+            GestureDetector(onTap: onMap, child: CountryFlag(app.country, width: 34)),
+            // Shrinks on a small phone with enlarged text rather than overflow.
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const SizedBox(width: 6),
+                      _Stat(glyph('🔥', size: 26, dim: app.streak == 0), '${app.streak}', Duo.orange, profile),
+                      const SizedBox(width: 6),
+                      _Stat(glyph('⭐', size: 24), '${app.xp}', Duo.yellow, profile),
+                      const SizedBox(width: 6),
+                      _Stat(const Icon(Icons.emoji_events_outlined, color: Duo.yellow, size: 26), '', Duo.yellow,
+                          () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const CompetitionPage()))),
+                      const SizedBox(width: 6),
+                      const LangSwitch(),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           ],
         ),
         const SizedBox(height: 10),
@@ -398,10 +413,45 @@ class _TopBar extends StatelessWidget {
                   ],
                 ),
               ),
+              const SizedBox(width: 10),
+              const _MuteButton(),
             ],
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Sound on / off in one tap (music, effects and voices).
+class _MuteButton extends StatelessWidget {
+  const _MuteButton();
+
+  @override
+  Widget build(BuildContext context) {
+    final on = app.sound.on;
+    return Semantics(
+      button: true,
+      label: on ? app.tr('Couper le son', 'Mute') : app.tr('Remettre le son', 'Unmute'),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          app.setSound(on: !on);
+          if (on) Sound.instance.stopEngine();
+          Sound.instance.refreshMusic();
+          if (!on) Sound.instance.ui();
+        },
+        child: Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            color: on ? Duo.card : Duo.red.withValues(alpha: .2),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: on ? Duo.line : Duo.red, width: 2),
+          ),
+          child: Icon(on ? Icons.volume_up_rounded : Icons.volume_off_rounded, color: on ? Colors.white : Duo.red, size: 24),
+        ),
+      ),
     );
   }
 }
@@ -758,6 +808,7 @@ class _CityHero extends StatelessWidget {
   }
 
   void _lockedInfo(BuildContext context) {
+    Sound.instance.refuse();
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(

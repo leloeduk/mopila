@@ -7,6 +7,7 @@ import 'package:flutter_scene/scene.dart';
 import 'package:vector_math/vector_math.dart' as vm;
 
 import '../app_state.dart';
+import '../services/cloud.dart';
 import '../game/builders.dart';
 import '../services/competition.dart';
 import '../services/sound/sound.dart';
@@ -15,6 +16,7 @@ import 'glb_models.dart';
 import 'ground.dart';
 import 'people.dart';
 import 'player_vehicle.dart';
+import 'gpu_queue.dart';
 
 enum DrivePhase { loading, briefing, driving, paused, result }
 
@@ -92,11 +94,19 @@ abstract class Course {
   /// Limit shown on the HUD (km/h), if any.
   int? get speedLimit;
 
+  /// Seconds left before the time limit of what is being driven, or null
+  /// when nothing is timed (the last 30 are counted down aloud).
+  double? get timeLeft => null;
+
   /// Called when the drive ends; returns (passed, score 0..100).
   (bool, int) grade(DriveGame g);
 
   /// Whether a graded result counts for [stage] (the licence steps).
   bool get recordsStage => true;
+
+  /// Special drives (the road trips) play the Mopila song instead of the
+  /// usual driving music.
+  bool get themeMusic => false;
 
   /// After grading: extra bookkeeping (missions, trips).
   void finished(DriveGame g) {}
@@ -260,6 +270,16 @@ class DriveGame extends ChangeNotifier {
   bool hazards = false;
   double _indicatorTurn = 0;
 
+  /// The seat belt: unbuckled when the drive starts; moving off without it
+  /// sounds the alert (and costs a minor fault once in a graded drive).
+  bool belted = false;
+  double _beltAlertAt = -99;
+  bool _beltFault = false;
+
+  /// The last 30 seconds of a timed drive, shown big on the HUD (null
+  /// otherwise).
+  int? countdown;
+
   /// What the player drives (garage): size, engine, camera.
   late final PlayerVehicle vehicle = PlayerVehicle.all.firstWhere(
     (v) => v.kind.name == course.vehicleKindOverride,
@@ -305,6 +325,10 @@ class DriveGame extends ChangeNotifier {
   final List<Node> _drivers = [];
   final Pedaler _pedal = Pedaler();
   Node? _cockpit;
+
+  /// The GLB shell of the player's vehicle (coach, lorry...). Closed models:
+  /// the driver's-seat camera sits inside them, so they are hidden there.
+  Node? _shell;
 
   /// Turns the camera by a drag of ([dx], [dy]) logical pixels.
   void look(double dx, double dy) {
@@ -353,6 +377,7 @@ class DriveGame extends ChangeNotifier {
       d.visible = !inside;
     }
     _cockpit?.visible = inside;
+    _shell?.visible = !inside;
   }
 
   double _bodyPitch = 0, _bodyRoll = 0, _wheelSpin = 0, _prevSpeed = 0;
@@ -394,7 +419,7 @@ class DriveGame extends ChangeNotifier {
   AppState get app => AppState.instance;
 
   Future<void> load() async {
-    await Scene.initializeStaticResources();
+    await GpuQueue.run(Scene.initializeStaticResources, urgent: true);
     assets = GameAssets();
     mats = DriveMaterials();
     await mats.loadTextures();
@@ -459,7 +484,11 @@ class DriveGame extends ChangeNotifier {
         },
         _ => GlbModels.truck,
       };
-      if (model != null) car.bodyNode.add(GlbModels.front(model.clone()));
+      if (model != null) {
+        final shell = GlbModels.front(model.clone());
+        _shell = shell;
+        car.bodyNode.add(shell);
+      }
       if (model == null) {
         // Model missing: keep the simple car body visible rather than
         // driving an invisible vehicle.
@@ -549,11 +578,16 @@ class DriveGame extends ChangeNotifier {
       textDirection: TextDirection.ltr,
     )..layout();
     tp.paint(c, Offset((w - tp.width) / 2, (h - tp.height) / 2));
-    final img = await rec.endRecording().toImage(w, h);
-    final data = await img.toByteData(
-      format: ui.ImageByteFormat.rawStraightRgba,
-    );
-    img.dispose();
+    final pic = rec.endRecording();
+    final data = await GpuQueue.run(() async {
+      final img = await pic.toImage(w, h);
+      final d = await img.toByteData(
+        format: ui.ImageByteFormat.rawStraightRgba,
+      );
+      img.dispose();
+      return d;
+    });
+    pic.dispose();
     final tex = Texture2D.fromPixels(Uint8List.view(data!.buffer), w, h);
     final face = PhysicallyBasedMaterial()
       ..baseColorTexture = tex
@@ -737,6 +771,9 @@ class DriveGame extends ChangeNotifier {
   void begin() {
     sound.unlock();
     phase = DrivePhase.driving;
+    sound
+      ..drive(theme: course.themeMusic)
+      ..clip(SoundClip.engineStart);
     notifyListeners();
   }
 
@@ -746,7 +783,13 @@ class DriveGame extends ChangeNotifier {
     } else if (phase == DrivePhase.paused) {
       phase = DrivePhase.driving;
     }
-    if (phase == DrivePhase.paused) sound.stopEngine();
+    if (phase == DrivePhase.paused) {
+      sound.stopEngine();
+      if (countdown != null) {
+        _countdownCut = true;
+        sound.countdown(false);
+      }
+    }
     notifyListeners();
   }
 
@@ -763,6 +806,50 @@ class DriveGame extends ChangeNotifier {
     hazards = !hazards;
     notifyListeners();
   }
+
+  /// Buckles (or unbuckles) the seat belt.
+  void toggleBelt() {
+    sound.unlock();
+    belted = !belted;
+    sound.play(Sfx.click);
+    if (belted) {
+      _show(app.tr('Ceinture bouclée', 'Seat belt fastened'), const Color(0xFF69F0AE), 1.6);
+    }
+    notifyListeners();
+  }
+
+  void _beltCheck() {
+    if (belted || speed.abs() < 1.5) return;
+    if (time - _beltAlertAt < 5) return;
+    _beltAlertAt = time;
+    sound.clip(SoundClip.seatbeltAlert);
+    _show(
+      app.tr('Attache ta ceinture ! (bouton ceinture ou G)', 'Fasten your seat belt! (belt button or G)'),
+      const Color(0xFFFFC107),
+      2.6,
+    );
+    if (!practice && !_beltFault) {
+      _beltFault = true;
+      addFault(const L('Départ sans ceinture', 'Moved off without a seat belt'), Severity.minor);
+    }
+  }
+
+  /// Starts, follows and stops the spoken countdown of the last 30 s.
+  void _countdownCheck() {
+    final left = phase == DrivePhase.driving ? course.timeLeft : null;
+    final show = left != null && left <= 30 && left > -0.5;
+    final n = show ? left.ceil().clamp(0, 30) : null;
+    if (n != countdown) {
+      countdown = n;
+      notifyListeners();
+    }
+    // A pause cuts the recording: it would no longer match the clock, so
+    // the rest of that countdown is only shown.
+    if (!show) _countdownCut = false;
+    sound.countdown(show && !_countdownCut);
+  }
+
+  bool _countdownCut = false;
 
   void toggleReverse() {
     if (speed.abs() > 0.6) {
@@ -812,10 +899,14 @@ class DriveGame extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Called when the player sounds the horn (the traffic reacts).
+  VoidCallback? onHorn;
+
   /// Sounds the horn.
   void horn() {
     sound.unlock();
     sound.play(Sfx.horn, gap: 0.35);
+    onHorn?.call();
   }
 
   void addFault(L label, Severity s) {
@@ -892,10 +983,16 @@ class DriveGame extends ChangeNotifier {
     course.finished(this);
     if (!practice)
       competitionPoints = Competition.instance.report(score: sc, passed: ok);
+    countdown = null;
+    // The result reaches the cloud now, not after the next 30 s window.
+    Future<void>.delayed(const Duration(milliseconds: 300), CloudSync.instance.flush);
     sound
       ..stopEngine()
-      ..play(ok ? Sfx.pass : Sfx.fail)
-      ..speak(
+      ..pursuit(false)
+      ..countdown(false);
+    // A success: the completion jingle, then the victory music once.
+    ok ? sound.victory() : sound.play(Sfx.fail);
+    sound.speak(
         ok
             ? app.tr("Bravo, c'est réussi !", 'Well done, you passed!')
             : app.tr(
@@ -931,6 +1028,8 @@ class DriveGame extends ChangeNotifier {
       _roadSounds(dt);
       _physics(dt);
       course.update(this, dt);
+      _beltCheck();
+      _countdownCheck();
       final before = pos.clone();
       final hit = course.collideStatic(this);
       if (hit != null) _bump(pos - before);
@@ -1027,7 +1126,14 @@ class DriveGame extends ChangeNotifier {
     // Parked (no gas, stopped) the brake holds the vehicle.
     if (!Ground.flat && (gas || speed.abs() > 0.3)) {
       final g = Ground.grade(pos, forward, math.max(1.0, halfLength * 0.8));
-      a -= 9.81 * g * 0.75;
+      var pull = 9.81 * g * 0.75;
+      // Uphill with the pedal down the gearbox drops to a low gear: coaches
+      // and lorries keep climbing, slowly, instead of stalling.
+      if (gas && !reverse && g > 0) {
+        final heavy = vehicle.kind == PlayerVehicleKind.bus || vehicle.kind == PlayerVehicleKind.truck;
+        pull *= heavy ? 0.5 : 0.7;
+      }
+      a -= pull;
     }
     speed += a * dt;
     if (!gas && speed.abs() < 0.05) speed = 0;
@@ -1168,7 +1274,11 @@ class DriveGame extends ChangeNotifier {
 
   @override
   void dispose() {
-    sound.stopEngine();
+    sound
+      ..stopEngine()
+      ..pursuit(false)
+      ..countdown(false)
+      ..leaveDrive();
     super.dispose();
   }
 
@@ -1432,8 +1542,12 @@ class DriveGame extends ChangeNotifier {
         smooth = false;
       case CamMode.hood:
         final fw = forward;
+        // Closed coach/lorry models: start the bonnet camera ahead of the nose.
         final ahead = vehicle.kind == PlayerVehicleKind.car
             ? 0.9
+            : vehicle.kind == PlayerVehicleKind.bus ||
+                  vehicle.kind == PlayerVehicleKind.truck
+            ? vehicle.halfLength + 1.0
             : vehicle.halfLength * 0.7;
         eye = vm.Vector3(
           pos.x + fw.x * ahead,

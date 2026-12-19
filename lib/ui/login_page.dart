@@ -2,8 +2,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app_state.dart';
 import '../services/auth.dart';
+import '../services/web_env/web_env.dart';
 import 'city_art.dart';
 import 'common.dart';
+import '../services/sound/sound.dart';
+import 'screen_music.dart';
 
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
@@ -44,7 +47,7 @@ class _LoginPageState extends State<LoginPage> {
   );
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) => ScreenMusic(MusicTrack.mainMenu, child: ListenableBuilder(
     listenable: Listenable.merge([auth, app]),
     builder: (context, _) {
       final online = auth.available;
@@ -176,6 +179,26 @@ class _LoginPageState extends State<LoginPage> {
                           color: Colors.amber,
                           icon: Icons.cloud_off,
                         ),
+                      // Facebook, TikTok… built-in browsers: Google refuses.
+                      if (isInAppBrowser) ...[
+                        _Notice(
+                          app.tr(
+                            'Tu es dans le navigateur d\'une application (Facebook, TikTok…) : Google y refuse la connexion. Ouvre Mopila dans Chrome ou Safari (menu ⋮ puis « Ouvrir dans le navigateur »).',
+                            'You are in an app\'s built-in browser (Facebook, TikTok…): Google refuses to sign in there. Open Mopila in Chrome or Safari (⋮ menu, then "Open in browser").',
+                          ),
+                          color: Colors.amber,
+                          icon: Icons.open_in_browser,
+                        ),
+                        if (isAndroidWeb)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: OutlinedButton.icon(
+                              onPressed: openInChrome,
+                              icon: const Icon(Icons.open_in_new),
+                              label: Text(app.tr('Ouvrir dans Chrome', 'Open in Chrome')),
+                            ),
+                          ),
+                      ],
                       if (_error != null)
                         _Notice(
                           _error!,
@@ -285,7 +308,7 @@ class _LoginPageState extends State<LoginPage> {
         ),
       );
     },
-  );
+  ));
 }
 
 class _Notice extends StatelessWidget {

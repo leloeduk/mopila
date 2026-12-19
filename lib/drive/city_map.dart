@@ -210,6 +210,10 @@ class CityMap {
   List<vm.Vector2> elevPts = const [];
   List<double> elevH = const [];
 
+  /// A generated national-road leg (road_trip.dart): its widths are final
+  /// (no widening of OSM widths) and its main road has no central strip.
+  bool trip = false;
+
   void parse(Map<String, dynamic> j) {
     const d = _d;
     const ring = _ring;
@@ -220,6 +224,7 @@ class CityMap {
       elevH = [for (var i = 0; i + 2 < v.length; i += 3) v[i + 2] / 10];
     }
 
+    trip = j['trip'] == true;
     name = j['name'] as String;
     attribution = j['attribution'] as String;
     final b = (j['bounds'] as List).cast<num>();
@@ -241,14 +246,15 @@ class CityMap {
       var width = (e[3] as num).toDouble();
       // The boulevards of Pointe-Noire and Brazzaville are wide (two lanes
       // each way and a central reservation): OSM's default width is too thin.
-      if (e[7] != 1 && (rank >= 4 || (name != null && name.startsWith('Boulevard')))) {
+      if (!trip && e[7] != 1 && (rank >= 4 || (name != null && name.startsWith('Boulevard')))) {
         // A divided boulevard is two one-way ways: widen each carriageway less.
         width = e[6] == 1 ? math.min(12.0, math.max(width * 1.25, 7.5)) : math.min(24.0, math.max(width * 1.4, 14.0));
       }
       // Wider lanes everywhere (OSM widths are tight for a game seen from a
-      // chase camera): about 3.5 m per lane, 7 m for a two-way street.
-      if (e[8] != 1 && e[10] == 1) {
-        width = math.min(26.0, math.max(width * 1.18, e[6] == 1 ? 5.0 : 7.2));
+      // chase camera): about 4 m per lane, 8 m for a two-way street, so a
+      // bus fits its lane and cars pass each other with room to spare.
+      if (!trip && e[8] != 1 && e[10] == 1) {
+        width = math.min(26.0, math.max(width * 1.25, e[6] == 1 ? 5.6 : 8.0));
       }
       final edge = Edge(
         i,

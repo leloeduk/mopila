@@ -1,18 +1,24 @@
 import 'dart:async';
-
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'dart:ui' show PlatformDispatcher;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
+import 'package:flutter/gestures.dart' show HitTestResult;
+import 'package:flutter/rendering.dart' show SemanticsAnnotationsMixin;
 import 'package:material_ui/material_ui.dart';
-
 import 'app_state.dart';
 import 'services/app_info.dart';
 import 'services/auth.dart';
+import 'services/cloud.dart';
 import 'services/preload.dart';
+import 'services/music/music.dart';
 import 'services/push.dart';
+import 'services/sound/sound.dart';
+import 'ui/screen_music.dart';
 import 'drive/city_exam.dart';
 import 'drive/plateau.dart';
 import 'content/lessons.dart';
 import 'ui/competition_page.dart';
 import 'ui/music_page.dart';
+import 'ui/ads_page.dart';
 import 'ui/agences_page.dart';
 import 'ui/city_plan_page.dart';
 import 'ui/code_course_page.dart';
@@ -34,16 +40,38 @@ import 'ui/login_page.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Never let one error close the app or blank the screen: log it, keep
+  // going, and draw a small notice in place of a widget that failed.
+  FlutterError.onError = (d) {
+    FlutterError.presentError(d);
+  };
+  PlatformDispatcher.instance.onError = (e, st) {
+    debugPrint('Uncaught: $e\n$st');
+    return true;
+  };
+  ErrorWidget.builder = (d) => const ColoredBox(
+    color: Color(0xFF0B0F1A),
+    child: Center(child: Icon(Icons.refresh_rounded, color: Colors.white24)),
+  );
   await AppState.instance.load();
   // Never stay on the splash: past a few seconds, start without them.
   await AuthService.instance.init().timeout(const Duration(seconds: 8), onTimeout: () {});
   await AppInfo.instance.init().timeout(const Duration(seconds: 3), onTimeout: () {});
   runApp(const PermisApp());
+  // The opening jingle (phones: a browser waits for the first tap).
+  if (!kIsWeb) Sound.instance.intro();
   // Prepare the 3D engine, the sounds and the chosen city in the
   // background, and again whenever the learner picks another city.
   Preloader.warmUp();
   unawaited(PushService.instance.init());
+  // Leaving the app (another tab, home button): send the progress now.
+  AppLifecycleListener(
+    onHide: () => unawaited(CloudSync.instance.flush()),
+    onPause: () => unawaited(CloudSync.instance.flush()),
+  );
   AppState.instance.addListener(Preloader.warmUp);
+  // The player's own songs replace the game's music while they play.
+  MusicPlayer.instance.addListener(() => Sound.instance.radio = MusicPlayer.instance.playing);
 }
 
 class PermisApp extends StatelessWidget {
@@ -78,6 +106,7 @@ class PermisApp extends StatelessWidget {
         course: CityCourse(
           mission: Mission(
             MissionKind.trip,
+            busAgency: Uri.base.queryParameters['agence'],
             leg: TripLeg(
               corridors.first,
               (int.tryParse(Uri.base.queryParameters['leg'] ?? '') ?? 0).clamp(
@@ -107,6 +136,7 @@ class PermisApp extends StatelessWidget {
       'login' => const LoginPage(),
       'pro-offre' => const SubscribePage(),
       'reglages' => const SettingsPage(),
+      'ads' => const AdsPage(),
       _ => const AuthGate(),
     };
   }
@@ -116,7 +146,8 @@ class PermisApp extends StatelessWidget {
     title: 'Mopila',
     debugShowCheckedModeBanner: false,
     theme: _duoTheme(),
-    builder: (context, child) => RewardOverlay(child: child!),
+    builder: (context, child) => TapSounds(child: RewardOverlay(child: child!)),
+    navigatorObservers: [_PageSounds(), musicRoutes],
     home: _home(),
   );
 }
@@ -280,6 +311,62 @@ ThemeData _duoTheme() {
     segmentedButtonTheme: SegmentedButtonThemeData(
       style: SegmentedButton.styleFrom(shape: shape),
     ),
+  );
+}
+
+/// A short whoosh when a page slides in or out (not for dialogs and sheets,
+/// which have their own sounds).
+class _PageSounds extends NavigatorObserver {
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (route is PageRoute && previousRoute != null) Sound.instance.whoosh();
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (route is PageRoute) Sound.instance.whoosh();
+  }
+}
+
+/// Clicks on every button of the app: a tap that lands on something
+/// announced as a button (Material buttons, icon buttons, chips, list
+/// tiles...) plays [Sfx.click]. Buttons that already play their own sound
+/// are not doubled (see [Sound.ui]).
+class TapSounds extends StatefulWidget {
+  const TapSounds({super.key, required this.child});
+  final Widget child;
+
+  @override
+  State<TapSounds> createState() => _TapSoundsState();
+}
+
+class _TapSoundsState extends State<TapSounds> {
+  final Map<int, (Offset, int)> _down = {};
+
+  void _up(PointerUpEvent e) {
+    final d = _down.remove(e.pointer);
+    if (d == null) return;
+    // A tap, not a scroll or a long press.
+    if ((e.position - d.$1).distance > 18) return;
+    if (DateTime.now().millisecondsSinceEpoch - d.$2 > 600) return;
+    final hit = HitTestResult();
+    WidgetsBinding.instance.hitTestInView(hit, e.position, e.viewId);
+    for (final h in hit.path) {
+      final t = h.target;
+      if (t is SemanticsAnnotationsMixin && t.properties.button == true && t.properties.enabled != false) {
+        Sound.instance.ui();
+        return;
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Listener(
+    behavior: HitTestBehavior.translucent,
+    onPointerDown: (e) => _down[e.pointer] = (e.position, DateTime.now().millisecondsSinceEpoch),
+    onPointerUp: _up,
+    onPointerCancel: (e) => _down.remove(e.pointer),
+    child: widget.child,
   );
 }
 

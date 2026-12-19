@@ -40,17 +40,26 @@ class AuthService extends ChangeNotifier {
   /// What is running: 'google' or 'email' (spinner on the right button).
   String? busyWith;
 
-  /// On iOS (Safari / installed PWA) sign-in uses a redirect, which only
-  /// works same-origin because WebKit blocks third-party storage: auth then
-  /// runs on the app's own Firebase Hosting domain. Elsewhere the default
-  /// `*.firebaseapp.com` domain is kept (popup sign-in, no extra setup).
+  /// Domains served by the app's Firebase Hosting (each one answers
+  /// `/__/auth/handler`).
+  static const _customDomains = ['mopila.leloeduk.com'];
+
+  /// Phones (and installed PWAs) sign in with a redirect in the same tab: a
+  /// popup opens another tab, and the phone often frees the game's tab (3D,
+  /// heavy) meanwhile, so the sign-in never comes back. A redirect only
+  /// works same-origin, since Chrome and Safari partition third-party
+  /// storage: auth then runs on the site's own domain. Computers keep the
+  /// popup on the default `*.firebaseapp.com` domain.
+  bool get _redirectFlow => kIsWeb && (isMobileWeb || isIosWeb || isStandalonePwa);
+
   FirebaseOptions get _options {
     final o = DefaultFirebaseOptions.currentPlatform;
-    if (!kIsWeb || !isIosWeb) return o;
+    if (!_redirectFlow) return o;
     final host = Uri.base.host;
     final hosted =
         host == '${o.projectId}.web.app' ||
-        host == '${o.projectId}.firebaseapp.com';
+        host == '${o.projectId}.firebaseapp.com' ||
+        _customDomains.contains(host);
     return hosted ? o.copyWith(authDomain: host) : o;
   }
 
@@ -170,8 +179,8 @@ class AuthService extends ChangeNotifier {
       await auth.signInWithProvider(p);
       return;
     }
-    // iOS: popups are unreliable (and never return in an installed PWA).
-    if (isIosWeb) {
+    // Phones: redirect in the same tab (see [_redirectFlow]).
+    if (_redirectFlow) {
       await auth.signInWithRedirect(p);
       return;
     }

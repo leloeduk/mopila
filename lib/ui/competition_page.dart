@@ -9,6 +9,8 @@ import 'common.dart';
 import 'gamification.dart';
 import 'launch.dart';
 import 'trips_page.dart';
+import '../services/sound/sound.dart';
+import 'screen_music.dart';
 
 /// The weekly competition for every player, with its podium, and the
 /// all-time XP ranking.
@@ -41,12 +43,12 @@ class _CompetitionPageState extends State<CompetitionPage> {
     _week = Competition.instance.ranking(Competition.thisWeek);
     _last = Competition.instance.ranking(Competition.lastWeek, limit: 3);
     if (AuthService.instance.signedIn) {
-      _xp = CloudSync.instance.push().then((_) => CloudSync.instance.leaderboard(limit: 100));
+      _xp = CloudSync.instance.flush().then((_) => CloudSync.instance.leaderboard(limit: 100));
     }
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => ScreenMusic(MusicTrack.missionSelection, child: Scaffold(
     backgroundColor: const Color(0xFF0B0F1A),
     appBar: AppBar(backgroundColor: const Color(0xFF0B0F1A), title: Text(app.tr('Compétition', 'Competition'))),
     body: Center(
@@ -98,7 +100,7 @@ class _CompetitionPageState extends State<CompetitionPage> {
         ),
       ),
     ),
-  );
+  ));
 
   Widget _signIn(String text) {
     final auth = AuthService.instance;

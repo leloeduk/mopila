@@ -9,6 +9,8 @@ import '../world/regions.dart';
 import 'city_map_view.dart';
 import 'common.dart';
 import 'launch.dart';
+import '../services/sound/sound.dart';
+import 'screen_music.dart';
 
 /// 2D plan of a city built from OpenStreetMap: buildings, roads and named
 /// places. Pick a place and drive there, or start a mission.
@@ -76,7 +78,7 @@ class _CityPlanPageState extends State<CityPlanPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return ScreenMusic(MusicTrack.navigation, child: Scaffold(
       backgroundColor: const Color(0xFF1A1F27),
       appBar: AppBar(
         title: Row(
@@ -150,7 +152,7 @@ class _CityPlanPageState extends State<CityPlanPage> {
           );
         },
       ),
-    );
+    ));
   }
 
   /// A tap picks the place under the finger, or else the exact spot on the plan.

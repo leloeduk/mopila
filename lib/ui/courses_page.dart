@@ -6,6 +6,8 @@ import '../world/regions.dart';
 import 'code_page.dart';
 import 'common.dart';
 import 'launch.dart';
+import '../services/sound/sound.dart';
+import 'screen_music.dart';
 
 /// The course: short lessons, each with a self-check and practice.
 class CoursesPage extends StatelessWidget {
@@ -17,7 +19,7 @@ class CoursesPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final list = lessons.where((l) => l.pro == pro).toList();
-    return Scaffold(
+    return ScreenMusic(MusicTrack.missionSelection, child: Scaffold(
       backgroundColor: const Color(0xFF0B0F1A),
       appBar: AppBar(
         backgroundColor: const Color(0xFF0B0F1A),
@@ -45,7 +47,7 @@ class CoursesPage extends StatelessWidget {
           );
         },
       ),
-    );
+    ));
   }
 }
 
@@ -223,7 +225,10 @@ class _LessonPageState extends State<LessonPage> {
                     color: picked == a ? (a == c.correct ? const Color(0xFF00E676) : const Color(0xFFFF5252)) : Colors.white24,
                   ),
                 ),
-                onPressed: () => setState(() => _picked[i] = a),
+                onPressed: () {
+                  Sound.instance.clip(a == c.correct ? SoundClip.correctAnswer : SoundClip.wrongAnswer);
+                  setState(() => _picked[i] = a);
+                },
                 child: Text(app.t(c.answers[a]), style: const TextStyle(color: Colors.white)),
               ),
             ),

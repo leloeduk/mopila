@@ -4,6 +4,7 @@ import 'package:flutter_scene/scene.dart';
 import 'package:vector_math/vector_math.dart' as vm;
 
 import '../game/builders.dart';
+import '../services/sound/sound.dart';
 import 'city_map.dart';
 import 'ground.dart';
 import 'city_world.dart';
@@ -41,6 +42,19 @@ class AiCar {
   int signal = 0;
   double stuck = 0;
   Node get node => v.root;
+
+  /// Sideways offset from its lane (m, negative = left): an overtaking
+  /// vehicle moves into the oncoming lane, then back.
+  double shift = 0, shiftTarget = 0;
+
+  /// Overtaking: seconds spent out of the lane, and the horn's countdown
+  /// before pulling out (it honks to warn the one it passes).
+  double passTime = 0, honkWait = -1;
+
+  /// Seconds left of "go ahead": after a horn, or when it has waited too
+  /// long, it no longer waits for a give-way, a priority or a stopped
+  /// vehicle beside its path (a red light still holds it).
+  double hurry = 0, hurryCool = 0;
 
   /// A cyclist's legs, turned as the bike rolls.
   Pedaler? pedal;
@@ -86,6 +100,16 @@ class AiCar {
   }
 
   double get remaining => path.isEmpty ? 0 : cum.last - s;
+
+  /// Point [d] m along the path, moved sideways by [shift].
+  vm.Vector2 laneAt(double d) {
+    final p = _at(d);
+    if (shift.abs() < 0.01) return p;
+    final dir = _at(d + 1) - _at(d - 1);
+    if (dir.length2 < 1e-6) return p;
+    dir.normalize();
+    return p + vm.Vector2(dir.y, -dir.x) * shift;
+  }
 }
 
 /// City traffic: cars follow lanes on the OSM graph, obey lights and signs,
@@ -110,6 +134,7 @@ class Traffic {
   /// How busy the streets are: 1 normal, 2 busy, 2.5+ rush hour (traffic
   /// jams at the lights and on the avenues).
   final double density;
+  double _rush = 0;
   CityMap get map => world.map;
   final List<AiCar> cars = [];
   final _rng = math.Random(21);
@@ -158,7 +183,9 @@ class Traffic {
     // The generated taxi and foula-foula wear Pointe-Noire's colours.
     final pointeNoire = taxi == null || taxi == 'pointe_noire';
     // Phones get a lighter street: fewer cars to draw and simulate.
-    final k = (GameAssets.mobile && !game.app.highQuality ? 0.5 : 1.0) * density;
+    // In town the pool is sized for the rush (see [rush]); calm hours use
+    // only part of it.
+    final k = (GameAssets.mobile && !game.app.highQuality ? 0.65 : 1.0) * density * (highway ? 1.0 : 2.0);
     int n(int v) => math.max(1, (v * k).round());
     for (var i = 0; i < n(highway ? 2 : 9); i++) {
       final sign = Node()
@@ -197,7 +224,7 @@ class Traffic {
     // corridor (Nzoko Transport, Ocean du Nord) when their models loaded, the
     // plain white-and-blue coach otherwise.
     final coaches = GlbModels.coaches;
-    for (var i = 0; i < n(highway ? 3 : 2); i++) {
+    for (var i = 0; i < n(highway ? 5 : 2); i++) {
       final model = coaches.isEmpty ? GlbModels.bus : coaches[i % coaches.length];
       if (model == null) break;
       add(GlbVehicle(a, model, GlbFit.bus), GlbFit.bus.halfLength, 'bus');
@@ -340,15 +367,19 @@ class Traffic {
     ];
     if (near.isEmpty) return false;
     // Busy streets: cars also start closer, and queue on the main roads.
-    final minD = density >= 1.6 ? 40.0 : 70.0;
+    final minD = density >= 1.6 || _rush > 0.5 ? 40.0 : 70.0;
     for (var tries = 0; tries < 16; tries++) {
       final e = near[_rng.nextInt(near.length)];
       if (density >= 1.6 && e.rank < 2 && _rng.nextDouble() < 0.6) continue;
+      // National roads: the traffic is on the national road itself (coaches,
+      // lorries, cars both ways), rarely in the villages' side streets.
+      if (highway && e.rank < 4 && _rng.nextDouble() < 0.85) continue;
       final mid = e.at(e.length / 2);
       final d = (mid - p).length;
       if (d < minD || d > 260) continue;
-      // Never pop up right in front of the player.
-      if (d < 200 && _inView(mid)) continue;
+      // Never pop up right in front of the player (on a winding hilly road
+      // the view is shorter).
+      if (d < (highway ? 150 : 200) && _inView(mid)) continue;
       var from = _rng.nextBool() ? e.a : e.b;
       if (!map.canDrive(e, from)) from = e.a;
       final lane = _lane(e, from);
@@ -367,6 +398,11 @@ class Traffic {
         ..s = 0
         ..pos = start.clone()
         ..stuck = 0
+        ..shift = 0
+        ..shiftTarget = 0
+        ..passTime = 0
+        ..honkWait = -1
+        ..hurry = 0
         ..active = true;
       final dir = c.path[1] - c.path[0];
       c.heading = math.atan2(dir.x, dir.y);
@@ -386,17 +422,41 @@ class Traffic {
 
   // ------------------------------------------------------------ update
 
+  /// Town traffic comes in waves: about every three minutes the streets
+  /// fill up into a jam (cars close together, crawling), then it clears.
+  /// 0 = calm, 1 = jam. The national roads stay steady.
+  double get rush {
+    if (highway) return 0.5;
+    final ph = ((game.time + 40) % 180) / 180;
+    double ease(double x) => x * x * (3 - 2 * x);
+    if (ph < 0.35) return 0;
+    if (ph < 0.5) return ease((ph - 0.35) / 0.15);
+    if (ph < 0.8) return 1;
+    return 1 - ease((ph - 0.8) / 0.2);
+  }
+
   void update(double dt) {
     _dt = dt;
     final t = game.time;
     final p = game.pos;
+    final r = rush;
+    _rush = r;
     var active = 0;
     for (final c in cars) {
       if (c.active) active++;
     }
+    // Calm: two thirds of the pool on the streets; jam: all of it.
+    final cap = highway ? cars.length : (cars.length * (0.65 + 0.35 * r)).round();
     for (final c in cars) {
       if (!c.active) {
-        if (active < cars.length && _rng.nextDouble() < dt * 2 * density && _spawn(c)) active++;
+        if (active < cap && _rng.nextDouble() < dt * 3 * density * (1 + 3 * r) && _spawn(c)) active++;
+        continue;
+      }
+      // Clearing up: the extra cars leave where the player cannot see them.
+      if (active > cap && !_inView(c.pos) && (c.pos - p).length > 120) {
+        c.active = false;
+        c.node.visible = false;
+        active--;
         continue;
       }
       // Vehicles leave only where the player cannot see them go: far
@@ -439,26 +499,35 @@ class Traffic {
     }
   }
 
-  /// Bumper gap to the nearest vehicle ahead in this car's way.
-  ({double gap, double speed}) _leader(AiCar c) {
+  /// Bumper gap to the nearest vehicle ahead in this car's way; [vehicle]
+  /// when that is a vehicle (one it could overtake), not a stop line or a
+  /// pedestrian.
+  ({double gap, double speed, bool vehicle}) _leader(AiCar c) {
     var best = double.infinity, bs = 0.0;
+    var isCar = false;
     final f = c.forward;
     final r = vm.Vector2(f.y, -f.x);
     final look = _lookAhead(c);
-    void consider(vm.Vector2 o, double oHalf, double oSpeed, vm.Vector2 of) {
+    // In a hurry (after a horn, or stuck for long): only what is right on
+    // its path holds it, not a vehicle waiting beside it.
+    final tight = c.hurry > 0;
+    void consider(vm.Vector2 o, double oHalf, double oSpeed, vm.Vector2 of, {bool car = true}) {
       final d = o - c.pos;
       final along = d.dot(f);
       if (along <= 0 || along > 45) return;
       final lat = d.dot(r);
-      // Use the path ahead for curves: compare with the path point.
-      final pp = c._at(c.s + along);
+      // Use the path ahead for curves: compare with the lane point (moved
+      // aside while overtaking).
+      final pp = c.laneAt(c.s + along);
       final off = (o - pp).length;
-      if (off > 1.9 && lat.abs() > 1.6) return;
+      if (tight ? off > 1.3 : (off > 1.9 && lat.abs() > 1.6)) return;
       if (of.dot(f) < -0.3 && off > 1.2) return; // oncoming, other lane
+      if (tight && car && oSpeed < 0.3 && along < c.halfLength + oHalf + 1.5 && off > 0.8) return;
       final gap = along - c.halfLength - oHalf;
       if (gap < best) {
         best = gap;
         bs = oSpeed * math.max(0, of.dot(f));
+        isCar = car;
       }
     }
 
@@ -471,32 +540,155 @@ class Traffic {
     // direction (crossing a junction, reversing, stopped across the lane).
     // The traffic must never run into the learner.
     final pf = game.forward;
+    // A learner stopped at their line beside the path (waiting to give way
+    // to this very car) gets a narrower margin: with the wide one the car
+    // waited for them while they waited for it, and nobody moved.
+    final still = game.speed.abs() < 0.5;
+    final margin = still ? 0.5 : 1.6;
     for (final k in [-0.8, 0.0, 0.8]) {
       final o = game.pos + pf * (game.halfLength * k);
       final d = o - c.pos;
       final along = d.dot(f);
       if (along <= 0 || along > 50) continue;
-      final pp = c._at(c.s + along);
+      final pp = c.laneAt(c.s + along);
       final off = (o - pp).length;
-      if (off > game.halfWidth + c.halfWidth + 1.6) continue;
+      if (off > game.halfWidth + c.halfWidth + margin) continue;
       final gap = along - c.halfLength - 0.6;
       if (gap < best) {
         best = gap;
         bs = math.max(0.0, game.speed * pf.dot(f));
+        isCar = true;
       }
     }
     final people = crossers?.call();
     if (people != null) {
       for (final p in people) {
-        consider(p, 1.2, 0, f);
+        consider(p, 1.2, 0, f, car: false);
       }
     }
     if (look < best) {
       best = look;
       bs = 0;
+      isCar = false;
     }
-    return (gap: best, speed: bs);
+    return (gap: best, speed: bs, vehicle: isCar);
   }
+
+  /// The player sounded the horn: the vehicles in front of them (holding
+  /// the road, or waiting at a junction the player gives way at) go ahead.
+  void playerHorn() {
+    final p = game.pos, pf = game.forward;
+    for (final c in cars) {
+      if (!c.active) continue;
+      final d = c.pos - p;
+      final dist = d.length;
+      if (dist > 45 || d.dot(pf) < -3) continue;
+      c.hurry = math.max(c.hurry, 4);
+    }
+  }
+
+  /// Plays a horn from [at], quieter with distance.
+  void _honk(vm.Vector2 at) {
+    final d = (at - game.pos).length;
+    if (d > 140) return;
+    game.sound.play(Sfx.horn, volume: (1 - d / 160).clamp(0.15, 0.8), gap: 1.2);
+  }
+
+  /// The way ahead in the oncoming lane is clear for an overtake: nobody
+  /// coming the other way within [reach] m, nobody already out there, no
+  /// junction ahead.
+  bool _passClear(AiCar c, double reach) {
+    final f = c.forward, r = vm.Vector2(f.y, -f.x);
+    final lane = CityWorld.laneOffset(_edgeOf(c) ?? c.lastEdge!) * 2;
+    bool blocks(vm.Vector2 o, vm.Vector2 of, double half) {
+      final d = o - c.pos;
+      final along = d.dot(f), lat = d.dot(r);
+      if (along < -c.halfLength - half - 6 || along > reach) return false;
+      if (lat < -lane * 1.7) return false; // off the road (side street, yard)
+      // In the left lane: oncoming traffic, or someone already passing.
+      if (lat > -lane * 0.5) return of.dot(f) < -0.3 && lat < 1.0;
+      return true;
+    }
+
+    for (final o in cars) {
+      if (!o.active || identical(o, c)) continue;
+      if (blocks(o.pos, o.forward, o.halfLength)) return false;
+    }
+    if (blocks(game.pos, game.forward, game.halfLength)) return false;
+    // Never past a toll plaza (the queue there waits for the barrier).
+    for (final q in _tolls) {
+      final d = q - c.pos;
+      final along = d.dot(f);
+      if (along > -10 && along < reach + 40 && d.dot(r).abs() < 30) return false;
+    }
+    // No junction (side street, village crossing) in the overtaking zone.
+    for (final g in c.gates) {
+      if (g.cleared) continue;
+      final d = g.s - c.s;
+      if (d > reach) break;
+      if ((map.incident[g.node]?.length ?? 0) >= 3 || g.control != Control.none) return false;
+    }
+    return true;
+  }
+
+  late final List<vm.Vector2> _tolls = [for (final p in map.pois) if (p.kind == 'toll') p.pos];
+
+  /// The road [c] is driving now (the one its next stop line belongs to).
+  Edge? _edgeOf(AiCar c) => c.nextGate?.edge;
+
+  /// Whether [c] is on the national road, where vehicles overtake.
+  bool _canPass(AiCar c) {
+    if (!highway || c.kind == 'bike') return false;
+    final e = _edgeOf(c);
+    return e != null && e.twoWay && e.rank >= 4;
+  }
+
+  /// Overtaking on the national road: behind a slower vehicle (or the
+  /// learner) it honks, pulls into the oncoming lane when the way is clear,
+  /// passes, and returns to its lane once clear of the one it passed.
+  void _overtake(AiCar c, ({double gap, double speed, bool vehicle}) lead, double dt) {
+    final lane = -CityWorld.laneOffset(_edgeOf(c) ?? c.lastEdge!) * 2;
+    if (c.shiftTarget == 0 && c.shift.abs() < 0.3) {
+      c.passTime = 0;
+      final slow = lead.vehicle && lead.gap < 28 && lead.speed < c.desired * 0.8;
+      if (c.honkWait >= 0) {
+        c.honkWait -= dt;
+        if (!slow) {
+          c.honkWait = -1;
+        } else if (c.honkWait < 0 && _passClear(c, 190)) {
+          c.shiftTarget = lane;
+        }
+      } else if (slow && _canPass(c) && _passClear(c, 190)) {
+        // A horn first, to tell the one ahead it is about to pass.
+        _honk(c.pos);
+        c.honkWait = 0.9;
+      }
+    } else if (c.shiftTarget != 0) {
+      c.passTime += dt;
+      final f = c.forward, r = vm.Vector2(f.y, -f.x);
+      // Back to its lane once nobody is beside or just ahead in it.
+      var beside = false;
+      void check(vm.Vector2 o, double half) {
+        final d = o - c.pos;
+        final along = d.dot(f), lat = d.dot(r);
+        if (lat < lane * 0.5 || lat > 3) return;
+        if (along > -c.halfLength - half - 4 && along < c.halfLength + half + 10) beside = true;
+      }
+
+      for (final o in cars) {
+        if (o.active && !identical(o, c) && o.forward.dot(f) > 0.3) check(o.pos, o.halfLength);
+      }
+      if (game.forward.dot(f) > 0.3) check(game.pos, game.halfLength);
+      // Someone coming the other way, close: abort (back in, behind).
+      final danger = !_passClear(c, 70) && c.passTime < 2.5;
+      if (!beside || danger || c.passTime > 16 || !_canPass(c)) c.shiftTarget = 0;
+    }
+    final step = 2.6 * dt;
+    c.shift += (c.shiftTarget - c.shift).clamp(-step, step);
+  }
+
+  /// Puts [c] at its path distance, moved aside by its overtaking shift.
+  void _place(AiCar c) => c.pos = c.laneAt(c.s);
 
   /// Distance to where the car must stop (red light, stop sign, yield),
   /// or infinity.
@@ -515,6 +707,10 @@ class Traffic {
           final st = j?.stateFor(g.edge, game.time) ?? 2;
           if (st == 0 || (st == 1 && d > c.speed * 1.2 + 2)) return d - 0.5;
           g.cleared = d < 0.5;
+        case Control.stop when c.hurry > 0 && g.waited >= 1.2:
+          g.cleared = true;
+        case Control.giveWay || Control.roundabout || Control.none when c.hurry > 0:
+          if (d < 0.5) g.cleared = true;
         case Control.stop:
           if (g.waited < 1.2) {
             if (d < 1.0 && c.speed < 0.3) g.waited += _dt;
@@ -525,13 +721,15 @@ class Traffic {
         case Control.giveWay || Control.roundabout:
           if (d < 12 && _junctionBusy(c, g)) {
             g.waited += _dt;
-            if (g.waited < 6) return d - 0.3;
+            if (g.waited < 4) return d - 0.3;
           }
           if (d < 0.5) g.cleared = true;
         case Control.none:
+          // Priority to the right; when every street has someone waiting
+          // (nobody can go first) the one that waited 2.5 s goes.
           if (d < 10 && _fromRight(c, g)) {
             g.waited += _dt;
-            if (g.waited < 4) return d - 0.3;
+            if (g.waited < 2.5) return d - 0.3;
           }
           if (d < 0.5) g.cleared = true;
       }
@@ -558,31 +756,49 @@ class Traffic {
     return busy(game.pos, game.forward, game.speed);
   }
 
-  /// A vehicle is approaching [g]'s junction from this car's right.
+  /// A vehicle is arriving at [g]'s junction from this car's right: driving
+  /// toward it, or waiting first at its line. The ones queued further back
+  /// (stopped behind it) do not count: they used to hold every crossing of
+  /// the town for seconds, so the streets barely moved.
   bool _fromRight(AiCar c, Gate g) {
     final centre = map.nodes[g.node];
     final mine = map.arriveDir(g.edge, g.node);
-    bool right(vm.Vector2 p, vm.Vector2 f) {
+    final r = world.stopLineDistance(g.node);
+    bool right(vm.Vector2 p, vm.Vector2 f, double v) {
       final d = centre - p;
       final dist = d.length;
       if (dist > 22 || dist < 2 || d.dot(f) < dist * 0.6) return false;
-      return turnAngle(mine, f) < -1.0 && turnAngle(mine, f) > -2.2;
+      final ang = turnAngle(mine, f);
+      if (ang > -1.0 || ang < -2.2) return false;
+      return v > 1.5 || dist < r + 5;
     }
 
     for (final o in cars) {
       if (!o.active || identical(o, c)) continue;
-      if (right(o.pos, o.forward)) return true;
+      if (right(o.pos, o.forward, o.speed)) return true;
     }
-    return right(game.pos, game.forward);
+    return right(game.pos, game.forward, game.speed);
   }
 
   void _drive(AiCar c, double dt, double t) {
+    c.hurry = math.max(0, c.hurry - dt);
+    c.hurryCool = math.max(0, c.hurryCool - dt);
+    // Waited too long (a junction where everyone waits for everyone, a
+    // vehicle stopped across its way): it goes ahead, carefully.
+    if (c.stuck > 5 && c.hurryCool <= 0) {
+      c.hurry = 3;
+      c.hurryCool = 9;
+    }
     final lead = _leader(c);
+    if (highway || c.shift != 0) _overtake(c, lead, dt);
     const aMax = 1.8, b = 2.5;
     final v = c.speed;
     // Slow down for tight curves ahead.
     final ahead = c._at(c.s + 12) - c._at(c.s + 4);
-    var desired = c.desired;
+    // In a jam everyone crawls, so the queues form and hold.
+    var desired = c.desired * (1 - 0.6 * _rush);
+    // Passing: a little faster, to get it over with.
+    if (c.shiftTarget != 0) desired *= 1.2;
     if (ahead.length2 > 0.01) {
       final bend = turnAngle(c.forward, ahead.normalized()).abs();
       desired = math.min(desired, (14 - bend * 9).clamp(4.0, 30.0));
@@ -597,8 +813,8 @@ class Traffic {
     if (lead.gap < 0.2) c.speed = 0;
     c.stuck = c.speed < 0.2 ? c.stuck + dt : 0;
     c.s += c.speed * dt;
-    final np = c._at(c.s);
-    final dir = c._at(c.s + 2.5) - np;
+    final np = c.laneAt(c.s);
+    final dir = c.laneAt(c.s + 2.5) - np;
     if (dir.length2 > 1e-4) {
       final h = math.atan2(dir.x, dir.y);
       var dh = h - c.heading;
@@ -611,10 +827,13 @@ class Traffic {
       c.heading += dh * math.min(1, dt * 8);
     }
     c.pos = np;
-    // Indicators before turning at the next junction.
+    // Indicators before turning at the next junction, and while pulling
+    // out to overtake or back in.
     final g = c.nextGate;
     var signal = 0;
-    if (g != null && g.s - c.s < 30) {
+    if ((c.shiftTarget - c.shift).abs() > 0.3) {
+      signal = c.shiftTarget < c.shift ? -1 : 1;
+    } else if (g != null && g.s - c.s < 30) {
       final after = c._at(g.s + 14) - c._at(g.s);
       if (after.length2 > 0.01) {
         final a = turnAngle(map.arriveDir(g.edge, g.node), after.normalized());
@@ -686,8 +905,7 @@ class Traffic {
     c.speed = 0;
     for (var i = 0; i < 12 && hitPlayer() == c; i++) {
       c.s = math.max(0, c.s - 0.5);
-      final np = c._at(c.s);
-      c.pos = np;
+      _place(c);
     }
     c.stuck = 0;
   }
@@ -716,26 +934,54 @@ class Traffic {
     }
   }
 
-  /// A vehicle other than the player near [centre] heading into it.
-  bool vehicleApproaching(vm.Vector2 centre, double radius) {
+  /// A vehicle the player must let through at the junction at [centre]
+  /// (stop line [inner] m from it), the player arriving along [mine]:
+  /// already in the junction and moving, or about to reach it (within
+  /// about 4 s). Not the vehicles queued behind the player, not those
+  /// waiting at their own line, not those leaving. At a roundabout
+  /// ([ring]) only the vehicles already on the ring have priority.
+  bool vehicleApproaching(vm.Vector2 centre, double radius, {vm.Vector2? mine, double inner = 6, bool ring = false}) {
     for (final o in cars) {
       if (!o.active) continue;
-      final d = centre - o.pos;
-      final dist = d.length;
-      if (dist < radius && (o.speed > 1.5 || dist < radius * 0.4) && d.dot(o.forward) > -1) return true;
+      if (_hasPriority(o, centre, radius, mine, inner, ring)) return true;
     }
     return false;
   }
 
-  /// Vehicles coming toward [centre] from the right of [mine].
-  bool vehicleFromRight(vm.Vector2 centre, vm.Vector2 mine) {
+  bool _hasPriority(AiCar o, vm.Vector2 centre, double radius, vm.Vector2? mine, double inner, bool ring) {
+    final d = centre - o.pos;
+    final dist = d.length;
+    if (dist > radius) return false;
+    // Behind the player, going the same way (queued on the same approach).
+    if (mine != null && (o.pos - game.pos).dot(mine) < 0 && o.forward.dot(mine) > 0.7) return false;
+    final toward = d.dot(o.forward);
+    if (dist < inner + 1) {
+      // In the junction: it counts while it moves on, not once it leaves.
+      return o.speed > 0.5 && toward > -1;
+    }
+    if (toward < dist * 0.6 || o.speed < 1.2) return false;
+    if ((dist - inner) / o.speed > 4) return false;
+    if (ring) {
+      final near = map.nearestEdge(o.pos, drivableOnly: true, radius: 12);
+      if (near == null || !near.edge.roundabout) return false;
+    }
+    return true;
+  }
+
+  /// Vehicles coming toward [centre] from the right of [mine], close
+  /// enough to have priority (a vehicle stopped at its line waits for the
+  /// player: it no longer blocks them forever).
+  bool vehicleFromRight(vm.Vector2 centre, vm.Vector2 mine, {double inner = 6}) {
     for (final o in cars) {
       if (!o.active) continue;
       final d = centre - o.pos;
       final dist = d.length;
       if (dist > 25 || dist < 3 || d.dot(o.forward) < dist * 0.6) continue;
       final a = turnAngle(mine, o.forward);
-      if (a < -1.0 && a > -2.2) return true;
+      if (a > -1.0 || a < -2.2) continue;
+      final moving = o.speed > 1.2 && (dist - inner) / o.speed < 4;
+      final entering = dist < inner + 2 && o.speed > 0.3;
+      if (moving || entering) return true;
     }
     return false;
   }
